@@ -1,0 +1,21 @@
+[project]
+name = "multi-agent-sw-dev-team"
+version = "0.1.0"
+authors = [
+    { name = "Samrawit F. Abebe", email = "550955@muni.cz" }
+]
+
+
+dependencies = [
+    "python-dotenv",
+    "pydantic",
+]
+
+[project.optional-dependencies]
+microsoft-agent-framework = [
+    "agent-framework"
+]
+
+dev = [
+    "ruff",
+]
