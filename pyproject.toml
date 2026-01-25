@@ -18,4 +18,5 @@ microsoft-agent-framework = [
 
 dev = [
     "ruff",
+    "pytest-asyncio"
 ]
