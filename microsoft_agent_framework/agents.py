@@ -1,5 +1,5 @@
 from agent_framework import Executor, handler, WorkflowContext
-from models import Backlog, UserStory, DeploymentStatus
+from models import Backlog, UserStory, DeploymentStatus, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
 
 
@@ -74,3 +74,42 @@ class ProductOwner(Executor):
             await ctx.send_message(backlog)
         else:
             raise ValueError("[PO]: Failed to generate a valid project backlog.")
+
+
+class Developer(Executor):
+    def __init__(self, client: OpenAIChatClient, id: str | None = None):
+        super().__init__(id=id or "Dev")
+        self.client = client
+
+    @handler
+    async def write_code(
+        self,
+        message: UserStory,
+        ctx: WorkflowContext[CodeIncrement],
+    ) -> None:
+        print(f"[Dev]: Implementing new story: {message.title}")
+
+        instructions = (
+            "You are an expert Python Developer. Write clean, production-ready code "
+            "and comprehensive unit tests. Ensure your output matches the CodeIncrement schema."
+        )
+
+        dev_agent = self.client.create_agent(
+            instructions=instructions, response_format=CodeIncrement
+        )
+
+        prompt = (
+            f"User Story Title: {message.title}\n"
+            f"Description: {message.description}\n"
+            f"Acceptance Criteria: {', '.join(message.acceptance_criteria)}\n\n"
+            "Please provide the implementation code and corresponding unit tests."
+        )
+        response = await dev_agent.run(prompt)
+
+        if response.value:
+            artifact: CodeIncrement = response.value  # type: ignore
+            await ctx.set_shared_state("current_artifact", artifact.model_dump())
+            print("[Dev]: Completed implementation and unit tests.")
+            await ctx.send_message(artifact)
+        else:
+            raise ValueError("[Dev]: Failed to generate a valid CodeIncrement.")
