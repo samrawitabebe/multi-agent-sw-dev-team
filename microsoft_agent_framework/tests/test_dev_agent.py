@@ -4,6 +4,7 @@ from config import get_client
 from models import UserStory, CodeIncrement
 from agent_framework import WorkflowBuilder
 
+
 @pytest.mark.asyncio
 async def test_developer_code_generation():
     client = get_client()
@@ -20,7 +21,7 @@ async def test_developer_code_generation():
     workflow = builder.build()
 
     print("\nTesting Developer Code Generation")
-    
+
     found_artifact = False
     async for event in workflow.run_stream(story):
         if hasattr(event, "data") and isinstance(event.data, list):
@@ -28,7 +29,9 @@ async def test_developer_code_generation():
                 if isinstance(item, CodeIncrement):
                     assert "def" in item.source_code
                     assert "import" in item.source_code or "FastAPI" in item.source_code
-                    print(f"[Test Passed]: Dev generated {len(item.source_code)} characters of code.")
+                    print(
+                        f"[Test Passed]: Dev generated {len(item.source_code)} characters of code."
+                    )
                     found_artifact = True
-    
+
     assert found_artifact, "Developer should have produced a CodeIncrement artifact."
