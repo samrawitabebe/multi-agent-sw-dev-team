@@ -1,7 +1,7 @@
 # main.py
 import asyncio
 from config import get_client
-from .agents import ProductOwner, BacklogManager, Developer, Reviewer, End
+from .agents import ProductOwner, BacklogManager, Developer, QAEngineer, Reviewer, End
 from agent_framework import (
     Case,
     Default,
@@ -21,6 +21,7 @@ async def run_sdlc_workflow():
     manager = BacklogManager()
     dev = Developer(client=client)
     reviewer = Reviewer(client=client)
+    qa = QAEngineer(client=client)
     end = End()
 
     builder = WorkflowBuilder()
@@ -33,10 +34,11 @@ async def run_sdlc_workflow():
     builder.add_switch_case_edge_group(
         reviewer,
         [
-            Case(condition=lambda res: res.is_approved is True, target=end),
+            Case(condition=lambda res: res.is_approved is True, target=qa),
             Default(target=dev),
         ],
     )
+    builder.add_edge(qa, end)
 
     workflow = builder.build()
 

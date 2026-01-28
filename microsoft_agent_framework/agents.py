@@ -162,6 +162,43 @@ class Reviewer(Executor):
             await ctx.send_message(result)
 
 
+class QAEngineer(Executor):
+    def __init__(self, client: OpenAIChatClient, id: str | None = None):
+        super().__init__(id=id or "QA")
+        self.client = client
+
+    @handler
+    async def verify_tests(
+        self, review: ReviewResult, ctx: WorkflowContext[ReviewResult]
+    ) -> None:
+        print("[QA]: Review approved. Verifying test coverage and execution logic...")
+
+        try:
+            artifact_data = await ctx.get_shared_state("current_artifact")
+            code_increment = CodeIncrement(**artifact_data)
+        except KeyError:
+            print("[QA]: Error - No code artifact found in state.")
+            return
+
+        instructions = (
+            "You are a Quality Assurance Engineer. Review the Source Code and the Unit Tests. "
+            "Determine if the tests correctly cover the logic and if they would pass. "
+            "If the testing strategy is sound, set is_approved to True."
+        )
+        qa_agent = self.client.create_agent(
+            instructions=instructions, response_format=ReviewResult
+        )
+
+        response = await qa_agent.run(
+            f"Code: {code_increment.source_code}\nTests: {code_increment.tests}"
+        )
+
+        if response.value:
+            result: ReviewResult = response.value  # type: ignore
+            print(f"[QA]: Verification Results: {result.is_approved}")
+            await ctx.send_message(result)
+
+
 class End(Executor):
     def __init__(self, id: str | None = None):
         super().__init__(id=id or "end")
