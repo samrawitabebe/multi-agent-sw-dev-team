@@ -1,8 +1,10 @@
 # main.py
 import asyncio
 from config import get_client
-from .agents import ProductOwner, BacklogManager, Developer
+from .agents import ProductOwner, BacklogManager, Developer, Reviewer, End
 from agent_framework import (
+    Case,
+    Default,
     ExecutorCompletedEvent,
     ExecutorInvokedEvent,
     WorkflowBuilder,
@@ -18,12 +20,23 @@ async def run_sdlc_workflow():
     po = ProductOwner(client=client)
     manager = BacklogManager()
     dev = Developer(client=client)
+    reviewer = Reviewer(client=client)
+    end = End()
 
     builder = WorkflowBuilder()
 
     builder.set_start_executor(po)
     builder.add_edge(po, manager)
     builder.add_edge(manager, dev)
+    builder.add_edge(dev, reviewer)
+
+    builder.add_switch_case_edge_group(
+        reviewer,
+        [
+            Case(condition=lambda res: res.is_approved is True, target=end),
+            Default(target=dev),
+        ],
+    )
 
     workflow = builder.build()
 

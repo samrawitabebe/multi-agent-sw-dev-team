@@ -1,5 +1,5 @@
 from agent_framework import Executor, handler, WorkflowContext
-from models import Backlog, UserStory, DeploymentStatus, CodeIncrement
+from models import Backlog, ReviewResult, UserStory, DeploymentStatus, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
 
 
@@ -37,6 +37,7 @@ class BacklogManager(Executor):
 
         current_story = stories.pop(0)
 
+        await ctx.set_shared_state("current_story", current_story.model_dump())
         await ctx.set_shared_state("pending_stories", [s.model_dump() for s in stories])
 
         print(f"[BacklogManager]: Starting work on: {current_story.title}")
@@ -84,10 +85,24 @@ class Developer(Executor):
     @handler
     async def write_code(
         self,
-        message: UserStory,
+        message: UserStory | ReviewResult,
         ctx: WorkflowContext[CodeIncrement],
     ) -> None:
-        print(f"[Dev]: Implementing new story: {message.title}")
+        if isinstance(message, UserStory):
+            print(f"[Dev]: Implementing new story: {message.title}")
+            prompt = (
+                f"User Story Title: {message.title}\n"
+                f"Description: {message.description}\n"
+                f"Acceptance Criteria: {', '.join(message.acceptance_criteria)}\n\n"
+                "Please provide the implementation code and corresponding unit tests."
+            )
+        elif isinstance(message, ReviewResult):
+            print(f"[Dev]: Revising code based on feedback: {message.feedback}")
+            artifact_data = await ctx.get_shared_state("current_artifact")
+            prompt = (
+                f"Feedback: {message.feedback}\n"
+                f"Previous Code: {artifact_data.get('source_code') if artifact_data else 'N/A'}"
+            )
 
         instructions = (
             "You are an expert Python Developer. Write clean, production-ready code "
@@ -98,12 +113,6 @@ class Developer(Executor):
             instructions=instructions, response_format=CodeIncrement
         )
 
-        prompt = (
-            f"User Story Title: {message.title}\n"
-            f"Description: {message.description}\n"
-            f"Acceptance Criteria: {', '.join(message.acceptance_criteria)}\n\n"
-            "Please provide the implementation code and corresponding unit tests."
-        )
         response = await dev_agent.run(prompt)
 
         if response.value:
@@ -113,3 +122,50 @@ class Developer(Executor):
             await ctx.send_message(artifact)
         else:
             raise ValueError("[Dev]: Failed to generate a valid CodeIncrement.")
+
+
+class Reviewer(Executor):
+    def __init__(self, client: OpenAIChatClient, id: str | None = None):
+        super().__init__(id=id or "Reviewer")
+        self.client = client
+
+    @handler
+    async def review_code(
+        self, code: CodeIncrement, ctx: WorkflowContext[ReviewResult]
+    ) -> None:
+        print("[Reviewer]: Analyzing implementation against requirements...")
+
+        story_data = await ctx.get_shared_state("current_story")
+
+        instructions = (
+            "You are a Senior Technical Lead. Review the provided Source Code and Unit Tests. "
+            "Validate them against the original User Story. "
+            "If the code is sound and tests pass, set is_approved to True. "
+            "If not, set is_approved to False and provide specific, actionable feedback."
+        )
+
+        reviewer_agent = self.client.create_agent(
+            instructions=instructions, response_format=ReviewResult
+        )
+
+        prompt = (
+            f"Requirements: {story_data}\n\n"
+            f"Code to Review:\n{code.source_code}\n\n"
+            f"Tests to Review:\n{code.tests}"
+        )
+
+        response = await reviewer_agent.run(prompt)
+
+        if response.value:
+            result: ReviewResult = response.value  # type: ignore
+            print(f"[Reviewer]: Approved: {result.is_approved}")
+            await ctx.send_message(result)
+
+
+class End(Executor):
+    def __init__(self, id: str | None = None):
+        super().__init__(id=id or "end")
+
+    @handler
+    async def finalize(self, data: ReviewResult, ctx: WorkflowContext) -> None:
+        print("[End]: Project completed successfully!")
