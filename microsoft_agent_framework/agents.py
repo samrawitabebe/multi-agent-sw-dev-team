@@ -1,4 +1,11 @@
 from agent_framework import Executor, handler, WorkflowContext
+from microsoft_agent_framework.utils import (
+    CURRENT_ARTIFACT,
+    CURRENT_STORY,
+    PENDING_STORIES,
+    get_current_artifact,
+    get_current_story,
+)
 from models import Backlog, ReviewResult, UserStory, DeploymentStatus, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
 
@@ -19,7 +26,7 @@ class BacklogManager(Executor):
         """
 
         try:
-            pending_data = await ctx.get_shared_state("pending_stories")
+            pending_data = await ctx.get_shared_state(PENDING_STORIES)
             stories = [UserStory(**s) for s in pending_data] if pending_data else []
         except KeyError:
             stories = []
@@ -37,8 +44,8 @@ class BacklogManager(Executor):
 
         current_story = stories.pop(0)
 
-        await ctx.set_shared_state("current_story", current_story.model_dump())
-        await ctx.set_shared_state("pending_stories", [s.model_dump() for s in stories])
+        await ctx.set_shared_state(CURRENT_STORY, current_story.model_dump())
+        await ctx.set_shared_state(PENDING_STORIES, [s.model_dump() for s in stories])
 
         print(f"[BacklogManager]: Starting work on: {current_story.title}")
 
@@ -98,7 +105,7 @@ class Developer(Executor):
             )
         elif isinstance(message, ReviewResult):
             print(f"[Dev]: Revising code based on feedback: {message.feedback}")
-            artifact_data = await ctx.get_shared_state("current_artifact")
+            artifact_data = await get_current_artifact(ctx)
             prompt = (
                 f"Feedback: {message.feedback}\n"
                 f"Previous Code: {artifact_data.get('source_code') if artifact_data else 'N/A'}"
@@ -117,7 +124,7 @@ class Developer(Executor):
 
         if response.value:
             artifact: CodeIncrement = response.value  # type: ignore
-            await ctx.set_shared_state("current_artifact", artifact.model_dump())
+            await ctx.set_shared_state(CURRENT_ARTIFACT, artifact.model_dump())
             print("[Dev]: Completed implementation and unit tests.")
             await ctx.send_message(artifact)
         else:
@@ -135,7 +142,7 @@ class Reviewer(Executor):
     ) -> None:
         print("[Reviewer]: Analyzing implementation against requirements...")
 
-        story_data = await ctx.get_shared_state("current_story")
+        story_data = await get_current_story(ctx)
 
         instructions = (
             "You are a Senior Technical Lead. Review the provided Source Code and Unit Tests. "
@@ -174,7 +181,7 @@ class QAEngineer(Executor):
         print("[QA]: Review approved. Verifying test coverage and execution logic...")
 
         try:
-            artifact_data = await ctx.get_shared_state("current_artifact")
+            artifact_data = await ctx.get_shared_state(CURRENT_ARTIFACT)
             code_increment = CodeIncrement(**artifact_data)
         except KeyError:
             print("[QA]: Error - No code artifact found in state.")
