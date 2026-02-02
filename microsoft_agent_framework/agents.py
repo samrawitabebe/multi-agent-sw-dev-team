@@ -5,6 +5,7 @@ from microsoft_agent_framework.utils import (
     PENDING_STORIES,
     get_current_artifact,
     get_current_story,
+    get_current_workspace_code,
 )
 from models import Backlog, ReviewResult, UserStory, DeploymentStatus, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
@@ -86,35 +87,48 @@ class ProductOwner(Executor):
 
 class Developer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
-        super().__init__(id=id or "Dev")
+        super().__init__(id=id or "Developer")
         self.client = client
 
     @handler
-    async def write_code(
+    async def develop(
         self,
         message: UserStory | ReviewResult,
         ctx: WorkflowContext[CodeIncrement],
     ) -> None:
         if isinstance(message, UserStory):
             print(f"[Dev]: Implementing new story: {message.title}")
+
+            # Load existing codebase
+            current_codebase = get_current_workspace_code()
             prompt = (
-                f"User Story Title: {message.title}\n"
+                f"Existing Codebase:\n{current_codebase}\n\n"
+                f"New Task: {message.title}\n"
                 f"Description: {message.description}\n"
                 f"Acceptance Criteria: {', '.join(message.acceptance_criteria)}\n\n"
-                "Please provide the implementation code and corresponding unit tests."
+                "Instructions: Update the existing codebase to include this new feature. "
+                "provide the implementation code and corresponding unit tests."
+                "Output the full content of the affected files."
             )
+
         elif isinstance(message, ReviewResult):
             print(f"[Dev]: Revising code based on feedback: {message.feedback}")
             artifact_data = await get_current_artifact(ctx)
             prompt = (
                 f"Feedback: {message.feedback}\n"
-                f"Previous Code: {artifact_data.get('source_code') if artifact_data else 'N/A'}"
+                f"Previous Files: {artifact_data.get('files')}\n"
+                f"Previous Tests: {artifact_data.get('tests')}"
             )
 
-        instructions = (
-            "You are an expert Python Developer. Write clean, production-ready code "
-            "and comprehensive unit tests. Ensure your output matches the CodeIncrement schema."
-        )
+        instructions = """
+            You are an Expert Software Engineer. Write clean, production-ready code and comprehensive unit tests.
+            You work on an existing codebase by performing incremental updates.
+            Response Format: Output ONLY a JSON object matching the requested schema, a JSON object where 'files' and 'tests'
+            are dictionaries of {filename: content}. No Markdown blocks.
+            Context Preservation: Read the provided file dictionary carefully. Maintain existing design patterns, frameworks, 
+            and naming conventions found in the current files.
+            Incrementalism: Only modify files necessary for the task. Return the full content for any file you create or update.
+        """
 
         dev_agent = self.client.create_agent(
             instructions=instructions, response_format=CodeIncrement
@@ -143,10 +157,17 @@ class Reviewer(Executor):
         print("[Reviewer]: Analyzing implementation against requirements...")
 
         story_data = await get_current_story(ctx)
+        code_context = "\n\n".join(
+            [f"file: {name}\n{content}" for name, content in code.files.items()]
+        )
+        test_context = "\n\n".join(
+            [f"file: {name}\n{content}" for name, content in code.tests.items()]
+        )
 
         instructions = (
             "You are a Senior Technical Lead. Review the provided Source Code and Unit Tests. "
             "Validate them against the original User Story. "
+            "Check for: 1. Correctness 2. Code Style 3. Security. "
             "If the code is sound and tests pass, set is_approved to True. "
             "If not, set is_approved to False and provide specific, actionable feedback."
         )
@@ -157,8 +178,8 @@ class Reviewer(Executor):
 
         prompt = (
             f"Requirements: {story_data}\n\n"
-            f"Code to Review:\n{code.source_code}\n\n"
-            f"Tests to Review:\n{code.tests}"
+            f"Code to Review:\n{code_context}\n\n"
+            f"Tests to Review:\n{test_context}"
         )
 
         response = await reviewer_agent.run(prompt)
@@ -187,17 +208,30 @@ class QAEngineer(Executor):
             print("[QA]: Error - No code artifact found in state.")
             return
 
+        code_context = "\n\n".join(
+            [
+                f"file: {name}\n{content}"
+                for name, content in code_increment.files.items()
+            ]
+        )
+        test_context = "\n\n".join(
+            [
+                f"file: {name}\n{content}"
+                for name, content in code_increment.tests.items()
+            ]
+        )
+
         instructions = (
             "You are a Quality Assurance Engineer. Review the Source Code and the Unit Tests. "
-            "Determine if the tests correctly cover the logic and if they would pass. "
-            "If the testing strategy is sound, set is_approved to True."
+            "Critically analyze if the tests cover the edge cases and acceptance criteria. "
+            "Return is_approved=True only if the testing strategy is comprehensive."
         )
         qa_agent = self.client.create_agent(
             instructions=instructions, response_format=ReviewResult
         )
 
         response = await qa_agent.run(
-            f"Code: {code_increment.source_code}\nTests: {code_increment.tests}"
+            f"code: \n{code_context}\n\ntests: \n{test_context}"
         )
 
         if response.value:
