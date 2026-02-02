@@ -25,5 +25,4 @@ class ReviewResult(BaseModel):
 class DeploymentStatus(BaseModel):
     environment: str
     status: str
-    dockerfile: str
     details: str

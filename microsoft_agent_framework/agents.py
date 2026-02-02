@@ -1,3 +1,4 @@
+from pathlib import Path
 from agent_framework import Executor, handler, WorkflowContext
 from microsoft_agent_framework.utils import (
     CURRENT_ARTIFACT,
@@ -238,6 +239,45 @@ class QAEngineer(Executor):
             result: ReviewResult = response.value  # type: ignore
             print(f"[QA]: Verification Results: {result.is_approved}")
             await ctx.send_message(result)
+
+
+class DevOps(Executor):
+    def __init__(self, id: str | None = None):
+        super().__init__(id=id or "DevOps")
+
+    @handler
+    async def deploy_locally(
+        self, review: ReviewResult, ctx: WorkflowContext[DeploymentStatus]
+    ) -> None:
+        print("[DevOps]: Merging verified code into the main branch (local disk)...")
+
+        artifact_data = await get_current_artifact(ctx)
+
+        artifact = CodeIncrement(**artifact_data)
+
+        project_root = Path("build_output/main_branch")
+        project_root.mkdir(parents=True, exist_ok=True)
+
+        def write_safe(base_dir: Path, rel_path: str, content: str):
+            target = base_dir / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+
+        for filename, content in artifact.files.items():
+            write_safe(project_root, filename, content)
+
+        for filename, content in artifact.tests.items():
+            write_safe(project_root, filename, content)
+
+        print(f"[DevOps]: Project state updated at {project_root}/")
+
+        await ctx.send_message(
+            DeploymentStatus(
+                environment="local",
+                status="success",
+                details=f"Deployed {len(artifact.files)} files to main_branch.",
+            )
+        )
 
 
 class End(Executor):
