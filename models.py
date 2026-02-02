@@ -13,8 +13,8 @@ class Backlog(BaseModel):
 
 
 class CodeIncrement(BaseModel):
-    source_code: str
-    tests: str
+    files: dict[str, str]
+    tests: dict[str, str]
 
 
 class ReviewResult(BaseModel):
@@ -23,6 +23,7 @@ class ReviewResult(BaseModel):
 
 
 class DeploymentStatus(BaseModel):
-    success: bool
     environment: str
-    logs: str
+    status: str
+    dockerfile: str
+    details: str
