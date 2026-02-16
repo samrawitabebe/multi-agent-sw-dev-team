@@ -1,4 +1,3 @@
-from pathlib import Path
 from agent_framework import Executor, handler, WorkflowContext
 from microsoft_agent_framework.utils import (
     CURRENT_ARTIFACT,
@@ -6,10 +5,13 @@ from microsoft_agent_framework.utils import (
     PENDING_STORIES,
     get_current_artifact,
     get_current_story,
-    get_current_workspace_code,
 )
 from models import Backlog, ReviewResult, UserStory, DeploymentStatus, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
+from ..repository import Repository
+
+repo = Repository("repo")
+repo.init_repo()
 
 
 class BacklogManager(Executor):
@@ -101,7 +103,8 @@ class Developer(Executor):
             print(f"[Dev]: Implementing new story: {message.title}")
 
             # Load existing codebase
-            current_codebase = get_current_workspace_code()
+            current_codebase = repo.read_main_tree()
+
             prompt = (
                 f"Existing Codebase:\n{current_codebase}\n\n"
                 f"New Task: {message.title}\n"
@@ -255,21 +258,13 @@ class DevOps(Executor):
 
         artifact = CodeIncrement(**artifact_data)
 
-        project_root = Path("build_output/main_branch")
-        project_root.mkdir(parents=True, exist_ok=True)
+        new_tree = {}
+        new_tree.update(artifact.files)
+        new_tree.update(artifact.tests)
 
-        def write_safe(base_dir: Path, rel_path: str, content: str):
-            target = base_dir / rel_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content)
+        repo.overwrite_main(new_tree)
 
-        for filename, content in artifact.files.items():
-            write_safe(project_root, filename, content)
-
-        for filename, content in artifact.tests.items():
-            write_safe(project_root, filename, content)
-
-        print(f"[DevOps]: Project state updated at {project_root}/")
+        print("[DevOps]: Project state updated at 'repo/main'.")
 
         await ctx.send_message(
             DeploymentStatus(

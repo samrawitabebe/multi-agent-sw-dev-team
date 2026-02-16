@@ -23,7 +23,7 @@ async def get_current_story(ctx: WorkflowContext[Any]) -> dict:
         return {}
 
 
-async def get_current_workspace_code() -> dict[str, str]:
+def get_current_workspace_code() -> dict[str, str]:
     """Reads the local disk and returns a dict of {filepath: content}."""
     project_root = Path("build_output/current_project")
     if not project_root.exists():
