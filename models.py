@@ -12,9 +12,15 @@ class Backlog(BaseModel):
     stories: list[UserStory]
 
 
+class PatchSet(BaseModel):
+    added: dict[str, str] = {}
+    modified: dict[str, str] = {}
+    deleted: list[str] = []
+
+
 class CodeIncrement(BaseModel):
-    files: dict[str, str]
-    tests: dict[str, str]
+    patch: PatchSet
+    tests: dict[str, str] = {}
 
 
 class ReviewResult(BaseModel):

@@ -99,12 +99,12 @@ class Developer(Executor):
         message: UserStory | ReviewResult,
         ctx: WorkflowContext[CodeIncrement],
     ) -> None:
+
+        # Load existing codebase
+        current_codebase = repo.read_main_tree()
+
         if isinstance(message, UserStory):
             print(f"[Dev]: Implementing new story: {message.title}")
-
-            # Load existing codebase
-            current_codebase = repo.read_main_tree()
-
             prompt = (
                 f"Existing Codebase:\n{current_codebase}\n\n"
                 f"New Task: {message.title}\n"
@@ -119,20 +119,38 @@ class Developer(Executor):
             print(f"[Dev]: Revising code based on feedback: {message.feedback}")
             artifact_data = await get_current_artifact(ctx)
             prompt = (
+                f"Existing Codebase:\n{current_codebase}\n\n"
                 f"Feedback: {message.feedback}\n"
-                f"Previous Files: {artifact_data.get('files')}\n"
-                f"Previous Tests: {artifact_data.get('tests')}"
+                f"Previous Patch: {artifact_data.get('patch')}\n\n"
+                "Revise the implementation accordingly."
             )
 
         instructions = """
-            You are an Expert Software Engineer. Write clean, production-ready code and comprehensive unit tests.
-            You work on an existing codebase by performing incremental updates.
-            Response Format: Output ONLY a JSON object matching the requested schema, a JSON object where 'files' and 'tests'
-            are dictionaries of {filename: content}. No Markdown blocks.
-            Context Preservation: Read the provided file dictionary carefully. Maintain existing design patterns, frameworks, 
-            and naming conventions found in the current files.
-            Incrementalism: Only modify files necessary for the task. Return the full content for any file you create or update.
-        """
+            You are an Expert Software Engineer working on an existing repository.
+
+            Your task is to implement or revise features by producing a repository patch.
+
+            OUTPUT FORMAT:
+            Return ONLY a valid JSON object matching this schema:
+
+            {
+            "patch": {
+                "added": { "path/to/file.py": "full file content" },
+                "modified": { "path/to/file.py": "full file content" },
+                "deleted": ["path/to/file.py"]
+            }
+            }
+
+            RULES:
+            - Include BOTH source code and tests in the patch.
+            - Do NOT output unchanged files.
+            - Use repository-relative paths.
+            - Always output FULL FILE CONTENT for any added or modified file.
+            - Only include files that actually change.
+            - If revising, integrate feedback while preserving existing working code.
+            - Maintain existing architecture, naming conventions, and frameworks.
+            - Output raw JSON only. No Markdown, no explanations.
+            """
 
         dev_agent = self.client.create_agent(
             instructions=instructions, response_format=CodeIncrement
@@ -161,12 +179,13 @@ class Reviewer(Executor):
         print("[Reviewer]: Analyzing implementation against requirements...")
 
         story_data = await get_current_story(ctx)
+        patch = code.patch
+
         code_context = "\n\n".join(
-            [f"file: {name}\n{content}" for name, content in code.files.items()]
+            [f"ADDED file: {n}\n{c}" for n, c in patch.added.items()]
+            + [f"MODIFIED file: {n}\n{c}" for n, c in patch.modified.items()]
         )
-        test_context = "\n\n".join(
-            [f"file: {name}\n{content}" for name, content in code.tests.items()]
-        )
+        deleted_context = "\n".join(patch.deleted)
 
         instructions = (
             "You are a Senior Technical Lead. Review the provided Source Code and Unit Tests. "
@@ -182,8 +201,8 @@ class Reviewer(Executor):
 
         prompt = (
             f"Requirements: {story_data}\n\n"
-            f"Code to Review:\n{code_context}\n\n"
-            f"Tests to Review:\n{test_context}"
+            f"Changed Files:\n{code_context}\n\n"
+            f"Deleted Files:\n{deleted_context}"
         )
 
         response = await reviewer_agent.run(prompt)
@@ -212,17 +231,11 @@ class QAEngineer(Executor):
             print("[QA]: Error - No code artifact found in state.")
             return
 
+        patch = code_increment.patch
+
         code_context = "\n\n".join(
-            [
-                f"file: {name}\n{content}"
-                for name, content in code_increment.files.items()
-            ]
-        )
-        test_context = "\n\n".join(
-            [
-                f"file: {name}\n{content}"
-                for name, content in code_increment.tests.items()
-            ]
+            [f"ADDED file: {n}\n{c}" for n, c in patch.added.items()]
+            + [f"MODIFIED file: {n}\n{c}" for n, c in patch.modified.items()]
         )
 
         instructions = (
@@ -234,9 +247,7 @@ class QAEngineer(Executor):
             instructions=instructions, response_format=ReviewResult
         )
 
-        response = await qa_agent.run(
-            f"code: \n{code_context}\n\ntests: \n{test_context}"
-        )
+        response = await qa_agent.run(f"code: \n{code_context}")
 
         if response.value:
             result: ReviewResult = response.value  # type: ignore
@@ -255,24 +266,21 @@ class DevOps(Executor):
         print("[DevOps]: Merging verified code into the main branch (local disk)...")
 
         artifact_data = await get_current_artifact(ctx)
-
         artifact = CodeIncrement(**artifact_data)
 
-        new_tree = {}
-        new_tree.update(artifact.files)
-        new_tree.update(artifact.tests)
+        repo.create_working_copy()
+        working_tree = repo.read_working_tree()
 
-        repo.overwrite_main(new_tree)
+        working_tree.update(artifact.patch.added)
+        working_tree.update(artifact.patch.modified)
 
-        print("[DevOps]: Project state updated at 'repo/main'.")
+        for f in artifact.patch.deleted:
+            working_tree.pop(f, None)
 
-        await ctx.send_message(
-            DeploymentStatus(
-                environment="local",
-                status="success",
-                details=f"Deployed {len(artifact.files)} files to main_branch.",
-            )
-        )
+        repo.reset_working()
+        repo.write_tree(working_tree, repo.working)
+
+        repo.overwrite_main(repo.read_working_tree())
 
 
 class End(Executor):
