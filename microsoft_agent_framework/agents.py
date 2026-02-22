@@ -6,12 +6,9 @@ from microsoft_agent_framework.utils import (
     get_current_artifact,
     get_current_story,
 )
+from config import repo
 from models import Backlog, ReviewResult, UserStory, DeploymentStatus, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
-from ..repository import Repository
-
-repo = Repository("repo")
-repo.init_repo()
 
 
 class BacklogManager(Executor):

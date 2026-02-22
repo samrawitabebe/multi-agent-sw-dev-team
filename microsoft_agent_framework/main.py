@@ -19,13 +19,9 @@ from agent_framework import (
     WorkflowFailedEvent,
     WorkflowStartedEvent,
 )
-from ..repository import Repository
 
 
 async def run_sdlc_workflow():
-    repo = Repository("repo")
-    repo.init_repo()
-
     client = get_client()
 
     po = ProductOwner(client=client)

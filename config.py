@@ -1,7 +1,10 @@
+from pathlib import Path
 from agent_framework.openai import OpenAIChatClient
 
 import os
 from dotenv import load_dotenv
+
+from repository import Repository
 
 load_dotenv()
 
@@ -13,6 +16,10 @@ if not all([API_KEY, BASE_URL, MODEL_NAME]):
     raise ValueError(
         "Missing variables in .env file. Ensure OPENAI_API_KEY, OPENAI_BASE_URL, and OPENAI_MODEL_NAME are set."
     )
+
+BASE_DIR = Path(__file__).parent
+repo = Repository(str(BASE_DIR / "repo"))
+repo.init_repo()
 
 
 def get_client() -> OpenAIChatClient:
