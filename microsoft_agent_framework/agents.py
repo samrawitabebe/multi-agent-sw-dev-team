@@ -40,7 +40,13 @@ class BacklogManager(Executor):
 
         if not stories:
             print("[BacklogManager]: No more stories in backlog.")
-            await ctx.yield_output("PROJECT_COMPLETE")  # type: ignore
+            await ctx.send_message(
+                DeploymentStatus(
+                    environment="local",
+                    status="COMPLETE",
+                    details="The project has been successfully finalized.",
+                )  # type: ignore
+            )
             return
 
         current_story = stories.pop(0)
