@@ -122,10 +122,11 @@ class Developer(Executor):
             print(f"[Dev]: Revising code based on feedback: {message.feedback}")
             artifact_data = await get_current_artifact(ctx)
             prompt = (
-                f"Existing Codebase:\n{current_codebase}\n\n"
-                f"Feedback: {message.feedback}\n"
-                f"Previous Patch: {artifact_data.get('patch')}\n\n"
-                "Revise the implementation accordingly."
+                f"Stable Codebase:\n{current_codebase}\n\n"
+                f"Your Previous (Rejected) Attempt:\n{artifact_data.get('patch')}\n\n"
+                f"Reviewer Feedback: {message.feedback}\n\n"
+                "Instructions: Fix your previous attempt using the feedback provided. "
+                "Ensure the final patch is complete and functional."
             )
 
         instructions = """
