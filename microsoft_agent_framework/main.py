@@ -25,49 +25,50 @@ from agent_framework import (
 async def run_sdlc_workflow():
     client = get_client()
 
-    po = ProductOwner(client=client)
-    manager = BacklogManager()
-    dev = Developer(client=client)
-    reviewer = Reviewer(client=client)
-    qa = QAEngineer(client=client)
-    devops = DevOps()
-    end = End()
-
     builder = WorkflowBuilder()
+    builder.register_executor(lambda: ProductOwner(client=client), name="ProductOwner")
+    builder.register_executor(lambda: BacklogManager(), name="BacklogManager")
+    builder.register_executor(lambda: Developer(client=client), name="Developer")
+    builder.register_executor(lambda: Reviewer(client=client), name="Reviewer")
+    builder.register_executor(lambda: QAEngineer(client=client), name="QAEngineer")
+    builder.register_executor(lambda: DevOps(), name="DevOps")
+    builder.register_executor(lambda: End(), name="End")
 
-    builder.set_start_executor(po)
-    builder.add_edge(po, manager)
+    builder.set_start_executor("ProductOwner")
+    builder.add_edge("ProductOwner", "BacklogManager")
 
     builder.add_switch_case_edge_group(
-        manager,
+        "BacklogManager",
         [
             Case(
                 condition=lambda res: (
                     isinstance(res, DeploymentStatus) and res.status == "COMPLETE"
                 ),
-                target=end,
+                target="End",
             ),
-            Default(target=dev),
+            Default(target="Developer"),
         ],
     )
 
-    builder.add_edge(dev, reviewer)
+    builder.add_edge("Developer", "Reviewer")
+
     builder.add_switch_case_edge_group(
-        reviewer,
+        "Reviewer",
         [
-            Case(condition=lambda res: res.is_approved is True, target=qa),
-            Default(target=dev),
-        ],
-    )
-    builder.add_switch_case_edge_group(
-        qa,
-        [
-            Case(condition=lambda res: res.is_approved is True, target=devops),
-            Default(target=dev),
+            Case(condition=lambda res: res.is_approved is True, target="QAEngineer"),
+            Default(target="Developer"),
         ],
     )
 
-    builder.add_edge(devops, manager)
+    builder.add_switch_case_edge_group(
+        "QAEngineer",
+        [
+            Case(condition=lambda res: res.is_approved is True, target="DevOps"),
+            Default(target="Developer"),
+        ],
+    )
+
+    builder.add_edge("DevOps", "BacklogManager")
 
     workflow = builder.build()
 

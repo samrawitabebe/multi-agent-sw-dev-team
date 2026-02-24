@@ -59,27 +59,28 @@ class BacklogManager(Executor):
         await ctx.send_message(current_story)  # type: ignore
 
 
+PO_INSTRUCTIONS = """
+    You are a Senior Product Owner skilled in Agile methodologies.
+    Your goal is to take a high-level request and break it down into a list of 
+    at least 3-5 technical User Stories. Each story must have a clear title, 
+    description, and specific acceptance criteria.
+    """
+
+
 class ProductOwner(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "PO")
         self.client = client
 
+        self.agent = self.client.create_agent(
+            instructions=PO_INSTRUCTIONS, response_format=Backlog
+        )
+
     @handler
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog]) -> None:
         print(f"[PO]: Decomposing project goal: {goal}")
 
-        instructions = (
-            "You are a Senior Product Owner skilled in Agile methodologies."
-            "Your goal is to take a high-level request and break it down into a list of "
-            "at least 3-5 technical User Stories. Each story must have a clear title, "
-            "description, and specific acceptance criteria."
-        )
-
-        po_agent = self.client.create_agent(
-            instructions=instructions, response_format=Backlog
-        )
-
-        response = await po_agent.run(goal)
+        response = await self.agent.run(goal)
 
         if response.value:
             backlog: Backlog = response.value  # type: ignore
@@ -91,10 +92,42 @@ class ProductOwner(Executor):
             raise ValueError("[PO]: Failed to generate a valid project backlog.")
 
 
+DEVELOPER_INSTRUCTIONS = """
+    You are an Expert Software Engineer working on an existing repository.
+
+    Your task is to implement or revise features by producing a repository patch.
+
+    OUTPUT FORMAT:
+    Return ONLY a valid JSON object matching this schema:
+
+    {
+    "patch": {
+        "added": { "path/to/file.py": "full file content" },
+        "modified": { "path/to/file.py": "full file content" },
+        "deleted": ["path/to/file.py"]
+    }
+    }
+
+    RULES:
+    - Include BOTH source code and tests in the patch.
+    - Do NOT output unchanged files.
+    - Use repository-relative paths.
+    - Always output FULL FILE CONTENT for any added or modified file.
+    - Only include files that actually change.
+    - If revising, integrate feedback while preserving existing working code.
+    - Maintain existing architecture, naming conventions, and frameworks.
+    - Output raw JSON only. No Markdown, no explanations.
+    """
+
+
 class Developer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "Developer")
         self.client = client
+
+        self.agent = self.client.create_agent(
+            instructions=DEVELOPER_INSTRUCTIONS, response_format=CodeIncrement
+        )
 
     @handler
     async def develop(
@@ -129,38 +162,7 @@ class Developer(Executor):
                 "Ensure the final patch is complete and functional."
             )
 
-        instructions = """
-            You are an Expert Software Engineer working on an existing repository.
-
-            Your task is to implement or revise features by producing a repository patch.
-
-            OUTPUT FORMAT:
-            Return ONLY a valid JSON object matching this schema:
-
-            {
-            "patch": {
-                "added": { "path/to/file.py": "full file content" },
-                "modified": { "path/to/file.py": "full file content" },
-                "deleted": ["path/to/file.py"]
-            }
-            }
-
-            RULES:
-            - Include BOTH source code and tests in the patch.
-            - Do NOT output unchanged files.
-            - Use repository-relative paths.
-            - Always output FULL FILE CONTENT for any added or modified file.
-            - Only include files that actually change.
-            - If revising, integrate feedback while preserving existing working code.
-            - Maintain existing architecture, naming conventions, and frameworks.
-            - Output raw JSON only. No Markdown, no explanations.
-            """
-
-        dev_agent = self.client.create_agent(
-            instructions=instructions, response_format=CodeIncrement
-        )
-
-        response = await dev_agent.run(prompt)
+        response = await self.agent.run(prompt)
 
         if response.value:
             artifact: CodeIncrement = response.value  # type: ignore
@@ -171,10 +173,23 @@ class Developer(Executor):
             raise ValueError("[Dev]: Failed to generate a valid CodeIncrement.")
 
 
+REVIEWER_INSTRUCTIONS = """
+    You are a Senior Technical Lead. Review the provided Source Code and Unit Tests. 
+    Validate them against the original User Story. 
+    Check for: 1. Correctness 2. Code Style 3. Security. 
+    If the code is sound and tests pass, set is_approved to True. 
+    If not, set is_approved to False and provide specific, actionable feedback.
+    """
+
+
 class Reviewer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "Reviewer")
         self.client = client
+
+        self.agent = self.client.create_agent(
+            instructions=REVIEWER_INSTRUCTIONS, response_format=ReviewResult
+        )
 
     @handler
     async def review_code(
@@ -191,25 +206,13 @@ class Reviewer(Executor):
         )
         deleted_context = "\n".join(patch.deleted)
 
-        instructions = (
-            "You are a Senior Technical Lead. Review the provided Source Code and Unit Tests. "
-            "Validate them against the original User Story. "
-            "Check for: 1. Correctness 2. Code Style 3. Security. "
-            "If the code is sound and tests pass, set is_approved to True. "
-            "If not, set is_approved to False and provide specific, actionable feedback."
-        )
-
-        reviewer_agent = self.client.create_agent(
-            instructions=instructions, response_format=ReviewResult
-        )
-
         prompt = (
             f"Requirements: {story_data}\n\n"
             f"Changed Files:\n{code_context}\n\n"
             f"Deleted Files:\n{deleted_context}"
         )
 
-        response = await reviewer_agent.run(prompt)
+        response = await self.agent.run(prompt)
 
         if response.value:
             result: ReviewResult = response.value  # type: ignore
@@ -217,10 +220,21 @@ class Reviewer(Executor):
             await ctx.send_message(result)
 
 
+QA_ENGINEER_INSTRUCTIONS = """
+    You are a Quality Assurance Engineer. Review the Source Code and the Unit Tests.
+    Critically analyze if the tests cover the edge cases and acceptance criteria.
+    Return is_approved=True only if the testing strategy is comprehensive.
+    """
+
+
 class QAEngineer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "QA")
         self.client = client
+
+        self.agent = self.client.create_agent(
+            instructions=QA_ENGINEER_INSTRUCTIONS, response_format=ReviewResult
+        )
 
     @handler
     async def verify_tests(
@@ -242,16 +256,7 @@ class QAEngineer(Executor):
             + [f"MODIFIED file: {n}\n{c}" for n, c in patch.modified.items()]
         )
 
-        instructions = (
-            "You are a Quality Assurance Engineer. Review the Source Code and the Unit Tests. "
-            "Critically analyze if the tests cover the edge cases and acceptance criteria. "
-            "Return is_approved=True only if the testing strategy is comprehensive."
-        )
-        qa_agent = self.client.create_agent(
-            instructions=instructions, response_format=ReviewResult
-        )
-
-        response = await qa_agent.run(f"code: \n{code_context}")
+        response = await self.agent.run(f"code: \n{code_context}")
 
         if response.value:
             result: ReviewResult = response.value  # type: ignore
