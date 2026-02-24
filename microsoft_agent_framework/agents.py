@@ -286,6 +286,11 @@ class DevOps(Executor):
 
         repo.overwrite_main(repo.read_working_tree())
 
+        status = DeploymentStatus(
+            environment="local", status="success", details="Merged code to main branch."
+        )
+        await ctx.send_message(status)
+
 
 class End(Executor):
     def __init__(self, id: str | None = None):

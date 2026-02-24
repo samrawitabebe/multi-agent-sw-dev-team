@@ -1,6 +1,6 @@
 import asyncio
 from config import get_client
-from models import DeploymentStatus, UserStory
+from models import DeploymentStatus
 from .agents import (
     ProductOwner,
     BacklogManager,
@@ -47,7 +47,7 @@ async def run_sdlc_workflow():
                 ),
                 target=end,
             ),
-            Case(condition=lambda res: isinstance(res, UserStory), target=dev),
+            Default(target=dev),
         ],
     )
 
