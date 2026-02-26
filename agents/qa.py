@@ -4,6 +4,7 @@ from utils import (
 )
 from models import ReviewResult, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
+from utils import log
 
 QA_ENGINEER_INSTRUCTIONS = """
     You are a Quality Assurance Engineer. Review the Source Code and the Unit Tests.
@@ -26,13 +27,13 @@ class QAEngineer(Executor):
     async def verify_tests(
         self, review: ReviewResult, ctx: WorkflowContext[ReviewResult]
     ) -> None:
-        print("[QA]: Review approved. Verifying test coverage and execution logic...")
+        log.info("Review approved. Verifying test coverage and execution logic...")
 
         try:
             artifact_data = ctx.get_state(CURRENT_ARTIFACT)
             code_increment = CodeIncrement(**artifact_data)
         except KeyError:
-            print("[QA]: Error - No code artifact found in state.")
+            log.error("Error - No code artifact found in state.")
             return
 
         patch = code_increment.patch
@@ -49,5 +50,5 @@ class QAEngineer(Executor):
 
         if response.value:
             result: ReviewResult = response.value
-            print(f"[QA]: Verification Results: {result.is_approved}")
+            log.info(f"Verification Results: {result.is_approved}")
             await ctx.send_message(result)

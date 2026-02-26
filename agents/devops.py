@@ -4,6 +4,7 @@ from utils import (
 )
 from config import repo
 from models import ReviewResult, DeploymentStatus, CodeIncrement
+from utils import log
 
 
 class DevOps(Executor):
@@ -14,7 +15,7 @@ class DevOps(Executor):
     async def deploy_locally(
         self, review: ReviewResult, ctx: WorkflowContext[DeploymentStatus]
     ) -> None:
-        print("[DevOps]: Merging verified code into the main branch (local disk)...")
+        log.info("Merging verified code into the main branch (local disk)...")
 
         artifact_data = get_current_artifact(ctx)
         artifact = CodeIncrement(**artifact_data)

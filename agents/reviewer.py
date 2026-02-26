@@ -4,6 +4,7 @@ from utils import (
 )
 from models import ReviewResult, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
+from utils import log
 
 REVIEWER_INSTRUCTIONS = """
     You are a Senior Technical Lead. Review the provided Source Code and Unit Tests. 
@@ -26,7 +27,7 @@ class Reviewer(Executor):
     async def review_code(
         self, code: CodeIncrement, ctx: WorkflowContext[ReviewResult]
     ) -> None:
-        print("[Reviewer]: Analyzing implementation against requirements...")
+        log.info("Analyzing implementation against requirements...")
 
         story_data = get_current_story(ctx)
         patch = code.patch
@@ -49,5 +50,5 @@ class Reviewer(Executor):
 
         if response.value:
             result: ReviewResult = response.value
-            print(f"[Reviewer]: Approved: {result.is_approved}")
+            log.info(f"Approved: {result.is_approved}")
             await ctx.send_message(result)

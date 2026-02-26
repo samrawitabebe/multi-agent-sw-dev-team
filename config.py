@@ -12,6 +12,7 @@ from agent_framework.observability import (
     configure_otel_providers,
     enable_instrumentation,
 )
+from utils import log
 
 load_dotenv()
 
@@ -40,12 +41,12 @@ def openai_coder_client() -> OpenAIChatClient:
 
 langfuse = get_client()
 if langfuse.auth_check():
-    print("Langfuse client is authenticated and ready!")
+    log.info("Langfuse client is authenticated and ready!")
 else:
-    print("Langfuse authentication failed. Please check your credentials and host.")
+    log.error("Langfuse authentication failed. Please check your credentials and host.")
 
 
 def setup_observability():
     configure_otel_providers()
     enable_instrumentation(enable_sensitive_data=True)
-    print("[Observability]: Langfuse tracing enabled.")
+    log.info("Langfuse tracing enabled.")

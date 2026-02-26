@@ -7,6 +7,7 @@ from utils import (
 from config import repo
 from models import ReviewResult, UserStory, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
+from utils import log
 
 DEVELOPER_INSTRUCTIONS = """
     You are an Expert Software Engineer working on an existing repository.
@@ -57,7 +58,7 @@ class Developer(Executor):
         current_codebase = repo.read_main_tree()
 
         if isinstance(message, UserStory):
-            print(f"[Dev]: Implementing new story: {message.title}")
+            log.info(f"Implementing new story: {message.title}")
             prompt = (
                 f"Existing Codebase:\n{current_codebase}\n\n"
                 f"New Task: {message.title}\n"
@@ -69,7 +70,7 @@ class Developer(Executor):
             )
 
         elif isinstance(message, ReviewResult):
-            print(f"[Dev]: Revising code based on feedback: {message.feedback}")
+            log.info(f"Revising code based on feedback: {message.feedback}")
             artifact_data = get_current_artifact(ctx)
             prompt = (
                 f"Stable Codebase:\n{current_codebase}\n\n"
@@ -91,7 +92,8 @@ class Developer(Executor):
         if response.value:
             artifact: CodeIncrement = response.value
             ctx.set_state(CURRENT_ARTIFACT, artifact.model_dump())
-            print("[Dev]: Completed implementation and unit tests.")
+            log.info("Completed implementation and unit tests.")
             await ctx.send_message(artifact)
         else:
+            log.error("[Dev]: Failed to generate a valid CodeIncrement.")
             raise ValueError("[Dev]: Failed to generate a valid CodeIncrement.")

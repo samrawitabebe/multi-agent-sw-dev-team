@@ -4,6 +4,7 @@ from utils import (
     PENDING_STORIES,
 )
 from models import Backlog, UserStory, DeploymentStatus
+from utils import log
 
 
 class BacklogManager(Executor):
@@ -26,18 +27,18 @@ class BacklogManager(Executor):
         try:
             pending_data = ctx.get_state(PENDING_STORIES)
             stories = [UserStory(**s) for s in pending_data] if pending_data else []
-            print(f"[BacklogManager]: Found {len(stories)} pending stories in state.")
+            log.info(f"Found {len(stories)} pending stories in state.")
         except KeyError:
             stories = []
 
         if isinstance(incoming, Backlog):
-            print(
-                f"[BacklogManager]: Project '{incoming.project_name}' received. {len(incoming.stories)} stories found."
+            log.info(
+                f"Project '{incoming.project_name}' received. {len(incoming.stories)} stories found."
             )
             stories = incoming.stories
 
         if not stories:
-            print("[BacklogManager]: No more stories in backlog.")
+            log.info("No more stories in backlog.")
             await ctx.send_message(
                 DeploymentStatus(
                     environment="local",
@@ -52,7 +53,7 @@ class BacklogManager(Executor):
         ctx.set_state(CURRENT_STORY, current_story.model_dump())
         ctx.set_state(PENDING_STORIES, [s.model_dump() for s in stories])
 
-        print(f"[BacklogManager]: Starting work on: {current_story.title}")
+        log.info(f"Starting work on: {current_story.title}")
 
         await ctx.send_message(current_story)
 
@@ -63,4 +64,4 @@ class End(Executor):
 
     @handler
     async def finalize(self, data: DeploymentStatus, ctx: WorkflowContext) -> None:
-        print("[End]: Project completed successfully!")
+        log.info("Project completed successfully!")

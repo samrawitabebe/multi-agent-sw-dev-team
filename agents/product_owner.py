@@ -1,6 +1,7 @@
 from agent_framework import Agent, Executor, handler, WorkflowContext
 from models import Backlog
 from agent_framework.openai import OpenAIChatClient
+from utils import log
 
 PO_INSTRUCTIONS = """
     You are a Senior Product Owner skilled in Agile methodologies.
@@ -20,7 +21,7 @@ class ProductOwner(Executor):
 
     @handler
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog]) -> None:
-        print(f"[PO]: Decomposing project goal: {goal}")
+        log.info(f"Decomposing project goal: {goal}")
 
         response = await self.agent.run(
             goal, options={"response_format": Backlog, "temperature": 0.1}
@@ -28,9 +29,9 @@ class ProductOwner(Executor):
 
         if response.value:
             backlog: Backlog = response.value
-            print(
-                f"[PO]: Created backlog for '{backlog.project_name}' with {len(backlog.stories)} stories."
+            log.info(
+                f"Created backlog for '{backlog.project_name}' with {len(backlog.stories)} stories."
             )
             await ctx.send_message(backlog)
         else:
-            raise ValueError("[PO]: Failed to generate a valid project backlog.")
+            raise ValueError("Failed to generate a valid project backlog.")

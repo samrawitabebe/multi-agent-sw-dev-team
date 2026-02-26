@@ -11,6 +11,7 @@ from agents.reviewer import Reviewer
 from agents.qa import QAEngineer
 from agents.developer import Developer
 from agent_framework import Case, Default, WorkflowBuilder
+from utils import log
 
 
 async def run_sdlc_workflow():
@@ -59,16 +60,16 @@ async def run_sdlc_workflow():
 
     workflow = builder.build()
 
-    print("\nStarting Software Development Lifecycle Workflow")
+    log.info("Starting Software Development Lifecycle Workflow")
     requirement = "Create a simple Todo API with FastAPI"
 
     try:
         result = await workflow.run(requirement)
-        print("\n[System]: Workflow Finished Successfully.")
-        print(f"[Final Result]: {result}")
+        log.info("Workflow Finished Successfully.")
+        log.info(f"Final Result: {result}")
 
     except Exception as e:
-        print(f"[Fatal Error]: {e}")
+        log.error(f"Workflow failed with error: {e}")
 
 
 if __name__ == "__main__":
