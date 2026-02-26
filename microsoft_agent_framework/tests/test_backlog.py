@@ -16,13 +16,12 @@ async def test_backlog_initialization_and_pop():
     )
 
     manager = BacklogManager()
-    builder = WorkflowBuilder()
-    builder.set_start_executor(manager)
+    builder = WorkflowBuilder(start_executor=manager)
     workflow = builder.build()
 
+    stream = workflow.run(dummy_backlog, stream=True)
     story_popped = False
-
-    async for event in workflow.run_stream(dummy_backlog):
+    async for event in stream:
         if hasattr(event, "data") and isinstance(event.data, list):
             for item in event.data:
                 if isinstance(item, UserStory):

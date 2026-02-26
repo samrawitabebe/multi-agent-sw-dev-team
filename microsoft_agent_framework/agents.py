@@ -1,4 +1,5 @@
-from agent_framework import Executor, handler, WorkflowContext
+import asyncio
+from agent_framework import Agent, Executor, handler, WorkflowContext
 from microsoft_agent_framework.utils import (
     CURRENT_ARTIFACT,
     CURRENT_STORY,
@@ -17,7 +18,9 @@ class BacklogManager(Executor):
 
     @handler
     async def process_next(
-        self, incoming: Backlog | DeploymentStatus, ctx: WorkflowContext
+        self,
+        incoming: Backlog | DeploymentStatus,
+        ctx: WorkflowContext[UserStory | DeploymentStatus],
     ) -> None:
         """
         Manages the user story loop:
@@ -27,8 +30,9 @@ class BacklogManager(Executor):
         """
 
         try:
-            pending_data = await ctx.get_shared_state(PENDING_STORIES)
+            pending_data = ctx.get_state(PENDING_STORIES)
             stories = [UserStory(**s) for s in pending_data] if pending_data else []
+            print(f"[BacklogManager]: Found {len(stories)} pending stories in state.")
         except KeyError:
             stories = []
 
@@ -45,18 +49,18 @@ class BacklogManager(Executor):
                     environment="local",
                     status="COMPLETE",
                     details="The project has been successfully finalized.",
-                )  # type: ignore
+                )
             )
             return
 
         current_story = stories.pop(0)
 
-        await ctx.set_shared_state(CURRENT_STORY, current_story.model_dump())
-        await ctx.set_shared_state(PENDING_STORIES, [s.model_dump() for s in stories])
+        ctx.set_state(CURRENT_STORY, current_story.model_dump())
+        ctx.set_state(PENDING_STORIES, [s.model_dump() for s in stories])
 
         print(f"[BacklogManager]: Starting work on: {current_story.title}")
 
-        await ctx.send_message(current_story)  # type: ignore
+        await ctx.send_message(current_story)
 
 
 PO_INSTRUCTIONS = """
@@ -71,19 +75,20 @@ class ProductOwner(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "PO")
         self.client = client
-
-        self.agent = self.client.create_agent(
-            instructions=PO_INSTRUCTIONS, response_format=Backlog
+        self.agent = Agent(
+            name="ProductOwnerAgent", instructions=PO_INSTRUCTIONS, client=self.client
         )
 
     @handler
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog]) -> None:
         print(f"[PO]: Decomposing project goal: {goal}")
 
-        response = await self.agent.run(goal)
+        response = await self.agent.run(
+            goal, options={"response_format": Backlog, "temperature": 0.1}
+        )
 
         if response.value:
-            backlog: Backlog = response.value  # type: ignore
+            backlog: Backlog = response.value
             print(
                 f"[PO]: Created backlog for '{backlog.project_name}' with {len(backlog.stories)} stories."
             )
@@ -124,9 +129,10 @@ class Developer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "Developer")
         self.client = client
-
-        self.agent = self.client.create_agent(
-            instructions=DEVELOPER_INSTRUCTIONS, response_format=CodeIncrement
+        self.agent = Agent(
+            name="DeveloperAgent",
+            instructions=DEVELOPER_INSTRUCTIONS,
+            client=self.client,
         )
 
     @handler
@@ -153,7 +159,7 @@ class Developer(Executor):
 
         elif isinstance(message, ReviewResult):
             print(f"[Dev]: Revising code based on feedback: {message.feedback}")
-            artifact_data = await get_current_artifact(ctx)
+            artifact_data = get_current_artifact(ctx)
             prompt = (
                 f"Stable Codebase:\n{current_codebase}\n\n"
                 f"Your Previous (Rejected) Attempt:\n{artifact_data.get('patch')}\n\n"
@@ -162,11 +168,18 @@ class Developer(Executor):
                 "Ensure the final patch is complete and functional."
             )
 
-        response = await self.agent.run(prompt)
+        response = await asyncio.wait_for(
+            self.agent.run(
+                prompt,
+                session=None,
+                options={"response_format": CodeIncrement},
+            ),
+            timeout=90.0,
+        )
 
         if response.value:
-            artifact: CodeIncrement = response.value  # type: ignore
-            await ctx.set_shared_state(CURRENT_ARTIFACT, artifact.model_dump())
+            artifact: CodeIncrement = response.value
+            ctx.set_state(CURRENT_ARTIFACT, artifact.model_dump())
             print("[Dev]: Completed implementation and unit tests.")
             await ctx.send_message(artifact)
         else:
@@ -186,9 +199,8 @@ class Reviewer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "Reviewer")
         self.client = client
-
-        self.agent = self.client.create_agent(
-            instructions=REVIEWER_INSTRUCTIONS, response_format=ReviewResult
+        self.agent = Agent(
+            name="ReviewerAgent", instructions=REVIEWER_INSTRUCTIONS, client=self.client
         )
 
     @handler
@@ -197,7 +209,7 @@ class Reviewer(Executor):
     ) -> None:
         print("[Reviewer]: Analyzing implementation against requirements...")
 
-        story_data = await get_current_story(ctx)
+        story_data = get_current_story(ctx)
         patch = code.patch
 
         code_context = "\n\n".join(
@@ -212,10 +224,12 @@ class Reviewer(Executor):
             f"Deleted Files:\n{deleted_context}"
         )
 
-        response = await self.agent.run(prompt)
+        response = await self.agent.run(
+            prompt, options={"response_format": ReviewResult, "temperature": 0.1}
+        )
 
         if response.value:
-            result: ReviewResult = response.value  # type: ignore
+            result: ReviewResult = response.value
             print(f"[Reviewer]: Approved: {result.is_approved}")
             await ctx.send_message(result)
 
@@ -231,9 +245,10 @@ class QAEngineer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "QA")
         self.client = client
-
-        self.agent = self.client.create_agent(
-            instructions=QA_ENGINEER_INSTRUCTIONS, response_format=ReviewResult
+        self.agent = Agent(
+            name="QAEngineerAgent",
+            instructions=QA_ENGINEER_INSTRUCTIONS,
+            client=self.client,
         )
 
     @handler
@@ -243,7 +258,7 @@ class QAEngineer(Executor):
         print("[QA]: Review approved. Verifying test coverage and execution logic...")
 
         try:
-            artifact_data = await ctx.get_shared_state(CURRENT_ARTIFACT)
+            artifact_data = ctx.get_state(CURRENT_ARTIFACT)
             code_increment = CodeIncrement(**artifact_data)
         except KeyError:
             print("[QA]: Error - No code artifact found in state.")
@@ -256,10 +271,13 @@ class QAEngineer(Executor):
             + [f"MODIFIED file: {n}\n{c}" for n, c in patch.modified.items()]
         )
 
-        response = await self.agent.run(f"code: \n{code_context}")
+        response = await self.agent.run(
+            f"code: \n{code_context}",
+            options={"response_format": ReviewResult, "temperature": 0.1},
+        )
 
         if response.value:
-            result: ReviewResult = response.value  # type: ignore
+            result: ReviewResult = response.value
             print(f"[QA]: Verification Results: {result.is_approved}")
             await ctx.send_message(result)
 
@@ -274,7 +292,7 @@ class DevOps(Executor):
     ) -> None:
         print("[DevOps]: Merging verified code into the main branch (local disk)...")
 
-        artifact_data = await get_current_artifact(ctx)
+        artifact_data = get_current_artifact(ctx)
         artifact = CodeIncrement(**artifact_data)
 
         repo.create_working_copy()
@@ -302,5 +320,5 @@ class End(Executor):
         super().__init__(id=id or "end")
 
     @handler
-    async def finalize(self, data: ReviewResult, ctx: WorkflowContext) -> None:
+    async def finalize(self, data: DeploymentStatus, ctx: WorkflowContext) -> None:
         print("[End]: Project completed successfully!")

@@ -11,12 +11,14 @@ dependencies = [
     "python-dotenv>=1.0",
     "pydantic>=2.0",
     "langfuse>=2.0",
-    "agent-framework==1.0.0b251209"
+    "agent-framework==1.0.0rc1",
+    "langfuse"
 ]
 
 [project.optional-dependencies]
 dev = [
     "ruff",
+    "pytest",
     "pytest-asyncio"
 ]
 

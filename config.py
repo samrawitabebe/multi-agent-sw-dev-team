@@ -1,10 +1,17 @@
 from pathlib import Path
 from agent_framework.openai import OpenAIChatClient
 
+from langfuse import get_client
+
 import os
 from dotenv import load_dotenv
 
 from repository import Repository
+
+from agent_framework.observability import (
+    configure_otel_providers,
+    enable_instrumentation,
+)
 
 load_dotenv()
 
@@ -22,6 +29,23 @@ repo = Repository(str(BASE_DIR / "repo"))
 repo.init_repo()
 
 
-def get_client() -> OpenAIChatClient:
+def openai_chat_client() -> OpenAIChatClient:
     """Returns the configured OpenAI client."""
     return OpenAIChatClient(model_id=MODEL_NAME, api_key=API_KEY, base_url=BASE_URL)
+
+
+def openai_coder_client() -> OpenAIChatClient:
+    return OpenAIChatClient(model_id="mini", api_key=API_KEY, base_url=BASE_URL)
+
+
+langfuse = get_client()
+if langfuse.auth_check():
+    print("Langfuse client is authenticated and ready!")
+else:
+    print("Langfuse authentication failed. Please check your credentials and host.")
+
+
+def setup_observability():
+    configure_otel_providers()
+    enable_instrumentation(enable_sensitive_data=True)
+    print("[Observability]: Langfuse tracing enabled.")

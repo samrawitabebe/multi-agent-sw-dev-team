@@ -1,23 +1,24 @@
 import pytest
 from ..agents import ProductOwner
-from config import get_client
+from config import openai_chat_client
 from models import Backlog
 from agent_framework import WorkflowBuilder
 
 
 @pytest.mark.asyncio
 async def test_po_backlog_generation():
-    client = get_client()
-    po = ProductOwner(client=client)
+    client = openai_chat_client()
+    product_owner = ProductOwner(client=client)
 
-    builder = WorkflowBuilder()
-    builder.set_start_executor(po)
+    builder = WorkflowBuilder(start_executor=product_owner)
     workflow = builder.build()
 
     print("\nTesting PO agent Backlog Generation")
 
     found_backlog = False
-    async for event in workflow.run_stream("Create a simple Todo API with FastAPI"):
+    stream = workflow.run("Create a simple Todo API with FastAPI", stream=True)
+
+    async for event in stream:
         if hasattr(event, "data") and event.data:
             if isinstance(event.data, list):
                 for item in event.data:

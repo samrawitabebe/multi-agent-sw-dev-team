@@ -1,7 +1,7 @@
 import asyncio
-from config import get_client
+from config import openai_coder_client, openai_chat_client, setup_observability
 from models import DeploymentStatus
-from .agents import (
+from microsoft_agent_framework.agents import (
     ProductOwner,
     BacklogManager,
     Developer,
@@ -10,90 +10,65 @@ from .agents import (
     DevOps,
     End,
 )
-from agent_framework import (
-    Case,
-    Default,
-    ExecutorCompletedEvent,
-    ExecutorInvokedEvent,
-    WorkflowBuilder,
-    WorkflowOutputEvent,
-    WorkflowFailedEvent,
-    WorkflowStartedEvent,
-)
+from agent_framework import Case, Default, WorkflowBuilder
 
 
 async def run_sdlc_workflow():
-    client = get_client()
+    setup_observability()
+    client = openai_chat_client()
+    developer_client = openai_coder_client()
 
-    builder = WorkflowBuilder()
-    builder.register_executor(lambda: ProductOwner(client=client), name="ProductOwner")
-    builder.register_executor(lambda: BacklogManager(), name="BacklogManager")
-    builder.register_executor(lambda: Developer(client=client), name="Developer")
-    builder.register_executor(lambda: Reviewer(client=client), name="Reviewer")
-    builder.register_executor(lambda: QAEngineer(client=client), name="QAEngineer")
-    builder.register_executor(lambda: DevOps(), name="DevOps")
-    builder.register_executor(lambda: End(), name="End")
+    product_owner = ProductOwner(client=client)
+    manager = BacklogManager()
+    developer = Developer(client=developer_client)
+    reviewer = Reviewer(client=client)
+    qa = QAEngineer(client=client)
+    devops = DevOps()
+    end = End()
 
-    builder.set_start_executor("ProductOwner")
-    builder.add_edge("ProductOwner", "BacklogManager")
-
+    builder = WorkflowBuilder(start_executor=product_owner)
+    builder.add_edge(product_owner, manager)
     builder.add_switch_case_edge_group(
-        "BacklogManager",
+        manager,
         [
             Case(
                 condition=lambda res: (
                     isinstance(res, DeploymentStatus) and res.status == "COMPLETE"
                 ),
-                target="End",
+                target=end,
             ),
-            Default(target="Developer"),
+            Default(target=developer),
         ],
     )
-
-    builder.add_edge("Developer", "Reviewer")
-
+    builder.add_edge(developer, reviewer)
     builder.add_switch_case_edge_group(
-        "Reviewer",
+        reviewer,
         [
-            Case(condition=lambda res: res.is_approved is True, target="QAEngineer"),
-            Default(target="Developer"),
+            Case(condition=lambda res: res.is_approved is True, target=qa),
+            Default(target=developer),
         ],
     )
-
     builder.add_switch_case_edge_group(
-        "QAEngineer",
+        qa,
         [
-            Case(condition=lambda res: res.is_approved is True, target="DevOps"),
-            Default(target="Developer"),
+            Case(condition=lambda res: res.is_approved is True, target=devops),
+            Default(target=developer),
         ],
     )
-
-    builder.add_edge("DevOps", "BacklogManager")
+    builder.add_edge(devops, manager)
 
     workflow = builder.build()
 
     print("\nStarting Software Development Lifecycle Workflow")
     requirement = "Create a simple Todo API with FastAPI"
 
-    async for event in workflow.run_stream(requirement):
-        match event:
-            case WorkflowStartedEvent():
-                print("[Started]: Execution Started")
+    try:
+        result = await workflow.run(requirement)
+        print("\n[System]: Workflow Finished Successfully.")
+        print(f"[Final Result]: {result}")
 
-            case ExecutorInvokedEvent():
-                print(f"[INVOKED]: {event.executor_id}")
-
-            case ExecutorCompletedEvent():
-                print(f"[COMPLETED]: {event.executor_id}")
-                if event.data is not None:
-                    for message in event.data:
-                        print(message)
-
-            case WorkflowOutputEvent():
-                print(f"[OUTPUT]: {event.data}")
-
-            case WorkflowFailedEvent():
-                print(f"[ERROR]: {event.data}")
+    except Exception as e:
+        print(f"[Fatal Error]: {e}")
 
 
 if __name__ == "__main__":
