@@ -9,7 +9,8 @@ from utils import log
 QA_ENGINEER_INSTRUCTIONS = """
     You are a Quality Assurance Engineer. Review the Source Code and the Unit Tests.
     Critically analyze if the tests cover the edge cases and acceptance criteria.
-    Return is_approved=True only if the testing strategy is comprehensive.
+    Return is_approved=True only if the main acceptance criteria are met.
+    Don't reject for minor edge cases unless they crash the app.
     """
 
 
@@ -34,6 +35,11 @@ class QAEngineer(Executor):
             code_increment = CodeIncrement(**artifact_data)
         except KeyError:
             log.error("Error - No code artifact found in state.")
+            await ctx.send_message(
+                ReviewResult(
+                    is_approved=False, feedback="QA could not find the code artifact."
+                )
+            )
             return
 
         patch = code_increment.patch

@@ -62,14 +62,20 @@ async def run_sdlc_workflow():
 
     log.info("Starting Software Development Lifecycle Workflow")
     requirement = "Create a simple Todo API with FastAPI"
-
     try:
-        result = await workflow.run(requirement)
-        log.info("Workflow Finished Successfully.")
-        log.info(f"Final Result: {result}")
+        log.info("Executing workflow steps...")
+        async for event in workflow.run(requirement, stream=True):
+            if event.type == "executor_started":
+                log.info(f"Moving to {event.executor_id}")
+            elif event.type == "executor_completed":
+                log.info(f"{event.executor_id} produced {type(event.output).__name__}")
+            elif event.type == "error":
+                log.error(f"Agent error in {event.executor_id}: {event.error}")
+
+        log.info("Workflow execution stream finished.")
 
     except Exception as e:
-        log.error(f"Workflow failed with error: {e}")
+        log.error(f"Workflow failed with fatal error: {e}", exc_info=True)
 
 
 if __name__ == "__main__":

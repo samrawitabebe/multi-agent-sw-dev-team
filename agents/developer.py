@@ -72,22 +72,34 @@ class Developer(Executor):
         elif isinstance(message, ReviewResult):
             log.info(f"Revising code based on feedback: {message.feedback}")
             artifact_data = get_current_artifact(ctx)
+            last_patch = artifact_data.get("patch", {}) if artifact_data else {}
+            affected_files = list(last_patch.get("added", {}).keys()) + list(
+                last_patch.get("modified", {}).keys()
+            )
+
+            relevant_context = {
+                k: v for k, v in current_codebase.items() if k in affected_files
+            }
             prompt = (
-                f"Stable Codebase:\n{current_codebase}\n\n"
-                f"Your Previous (Rejected) Attempt:\n{artifact_data.get('patch')}\n\n"
+                f"Relevant Code:\n{relevant_context}\n\n"
+                f"Your Previous (Rejected) Attempt:\n{last_patch}\n"
                 f"Reviewer Feedback: {message.feedback}\n\n"
                 "Instructions: Fix your previous attempt using the feedback provided. "
                 "Ensure the final patch is complete and functional."
             )
 
-        response = await asyncio.wait_for(
-            self.agent.run(
-                prompt,
-                session=None,
-                options={"response_format": CodeIncrement},
-            ),
-            timeout=90.0,
-        )
+        try:
+            response = await asyncio.wait_for(
+                self.agent.run(
+                    prompt,
+                    session=None,
+                    options={"response_format": CodeIncrement},
+                ),
+                timeout=150.0,
+            )
+        except asyncio.TimeoutError:
+            log.error("The LLM took too long. Timing out.")
+            raise
 
         if response.value:
             artifact: CodeIncrement = response.value
