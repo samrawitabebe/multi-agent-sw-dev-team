@@ -1,15 +1,15 @@
 import asyncio
 from config import openai_coder_client, openai_chat_client, setup_observability
 from models import DeploymentStatus
-from microsoft_agent_framework.agents import (
-    ProductOwner,
+from agents.orchestration import (
     BacklogManager,
-    Developer,
-    QAEngineer,
-    Reviewer,
-    DevOps,
     End,
 )
+from agents.devops import DevOps
+from agents.product_owner import ProductOwner
+from agents.reviewer import Reviewer
+from agents.qa import QAEngineer
+from agents.developer import Developer
 from agent_framework import Case, Default, WorkflowBuilder
 
 
