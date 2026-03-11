@@ -4,23 +4,18 @@ from utils import (
 )
 from models import ReviewResult, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
-from utils import log
-
-REVIEWER_INSTRUCTIONS = """
-    You are a Senior Technical Lead. Review the provided Source Code and Unit Tests. 
-    Validate them against the original User Story. 
-    Check for: 1. Correctness 2. Code Style 3. Security. 
-    If the code is sound and tests pass, set is_approved to True. 
-    If not, set is_approved to False and provide specific, actionable feedback.
-    """
+from utils import log, get_prompt
 
 
 class Reviewer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "Reviewer")
         self.client = client
+        reviewew_instructions = get_prompt(
+            "reviewer-agent-instructions"
+        )  # latest version by default
         self.agent = Agent(
-            name="ReviewerAgent", instructions=REVIEWER_INSTRUCTIONS, client=self.client
+            name="ReviewerAgent", instructions=reviewew_instructions, client=self.client
         )
 
     @handler

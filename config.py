@@ -39,8 +39,8 @@ def openai_coder_client() -> OpenAIChatClient:
     return OpenAIChatClient(model_id="mini", api_key=API_KEY, base_url=BASE_URL)
 
 
-langfuse = get_client()
-if langfuse.auth_check():
+langfuse_client = get_client()
+if langfuse_client.auth_check():
     log.info("Langfuse client is authenticated and ready!")
 else:
     log.error("Langfuse authentication failed. Please check your credentials and host.")

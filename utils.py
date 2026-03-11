@@ -55,3 +55,15 @@ def get_logger(name: str):
 
 
 log = get_logger("SdlcMultiAgentLlm")
+
+
+def get_prompt(name: str, version: int | None = None):
+    """Fetches and caches the prompt from Langfuse."""
+    try:
+        from config import langfuse_client
+
+        prompt = langfuse_client.get_prompt(name, version=version)
+        return prompt.prompt
+    except Exception as e:
+        log.error(f"Failed to fetch prompt '{name}' from Langfuse: {e}")
+        return None

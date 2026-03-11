@@ -7,43 +7,19 @@ from utils import (
 from config import repo
 from models import ReviewResult, UserStory, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
-from utils import log
-
-DEVELOPER_INSTRUCTIONS = """
-    You are an Expert Software Engineer working on an existing repository.
-
-    Your task is to implement or revise features by producing a repository patch.
-
-    OUTPUT FORMAT:
-    Return ONLY a valid JSON object matching this schema:
-
-    {
-    "patch": {
-        "added": { "path/to/file.py": "full file content" },
-        "modified": { "path/to/file.py": "full file content" },
-        "deleted": ["path/to/file.py"]
-    }
-    }
-
-    RULES:
-    - Include BOTH source code and tests in the patch.
-    - Do NOT output unchanged files.
-    - Use repository-relative paths.
-    - Always output FULL FILE CONTENT for any added or modified file.
-    - Only include files that actually change.
-    - If revising, integrate feedback while preserving existing working code.
-    - Maintain existing architecture, naming conventions, and frameworks.
-    - Output raw JSON only. No Markdown, no explanations.
-    """
+from utils import log, get_prompt
 
 
 class Developer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "Developer")
         self.client = client
+        developer_instructions = get_prompt(
+            "developer-agent-instructions"
+        )  # latest version by default
         self.agent = Agent(
             name="DeveloperAgent",
-            instructions=DEVELOPER_INSTRUCTIONS,
+            instructions=developer_instructions,
             client=self.client,
         )
 

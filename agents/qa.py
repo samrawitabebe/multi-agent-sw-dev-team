@@ -4,23 +4,19 @@ from utils import (
 )
 from models import ReviewResult, CodeIncrement
 from agent_framework.openai import OpenAIChatClient
-from utils import log
-
-QA_ENGINEER_INSTRUCTIONS = """
-    You are a Quality Assurance Engineer. Review the Source Code and the Unit Tests.
-    Critically analyze if the tests cover the edge cases and acceptance criteria.
-    Return is_approved=True only if the main acceptance criteria are met.
-    Don't reject for minor edge cases unless they crash the app.
-    """
+from utils import log, get_prompt
 
 
 class QAEngineer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "QA")
         self.client = client
+        qa_instructions = get_prompt(
+            "qa-engineer-agent-instructions"
+        )  # latest version by default
         self.agent = Agent(
             name="QAEngineerAgent",
-            instructions=QA_ENGINEER_INSTRUCTIONS,
+            instructions=qa_instructions,
             client=self.client,
         )
 

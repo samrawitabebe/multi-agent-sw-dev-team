@@ -1,22 +1,20 @@
 from agent_framework import Agent, Executor, handler, WorkflowContext
 from models import Backlog
 from agent_framework.openai import OpenAIChatClient
-from utils import log
-
-PO_INSTRUCTIONS = """
-    You are a Senior Product Owner skilled in Agile methodologies.
-    Your goal is to take a high-level request and break it down into a list of 
-    at least 3-5 technical User Stories. Each story must have a clear title, 
-    description, and specific acceptance criteria.
-    """
+from utils import log, get_prompt
 
 
 class ProductOwner(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
-        super().__init__(id=id or "PO")
+        super().__init__(id=id or "ProductOwner")
         self.client = client
+        product_owner_instructions = get_prompt(
+            "product-owner-agent-instructions"
+        )  # latest version by default
         self.agent = Agent(
-            name="ProductOwnerAgent", instructions=PO_INSTRUCTIONS, client=self.client
+            name="ProductOwnerAgent",
+            instructions=product_owner_instructions,
+            client=self.client,
         )
 
     @handler
