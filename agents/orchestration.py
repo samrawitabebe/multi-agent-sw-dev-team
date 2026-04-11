@@ -1,10 +1,6 @@
 from agent_framework import Executor, handler, WorkflowContext
-from utils import (
-    CURRENT_STORY,
-    PENDING_STORIES,
-)
 from models import Backlog, UserStory, DeploymentStatus
-from utils import log
+from utils import log, get_workflow_state, set_workflow_state
 
 
 class BacklogManager(Executor):
@@ -17,27 +13,25 @@ class BacklogManager(Executor):
         incoming: Backlog | DeploymentStatus,
         ctx: WorkflowContext[UserStory | DeploymentStatus],
     ) -> None:
-        """
-        Manages the user story loop:
-        1. Receives a Backlog (start) OR a DeploymentStatus (end of one cycle).
-        2. Pops the next story.
-        3. Routes it to the Developer.
-        """
 
-        try:
-            pending_data = ctx.get_state(PENDING_STORIES)
-            stories = [UserStory(**s) for s in pending_data] if pending_data else []
-            log.info(f"Found {len(stories)} pending stories in state.")
-        except KeyError:
-            stories = []
+        state = get_workflow_state(ctx)
 
+        # Initialize backlog if starting
         if isinstance(incoming, Backlog):
             log.info(
                 f"Project '{incoming.project_name}' received. {len(incoming.stories)} stories found."
             )
-            stories = incoming.stories
+            state.pending_stories = incoming.stories
 
-        if not stories:
+        # Reset per-story state on every DeploymentStatus (success or skipped)
+        if isinstance(incoming, DeploymentStatus):
+            if incoming.status == "SKIPPED":
+                log.warning(f"Story skipped: {incoming.details}")
+            state.revision_count = 0
+            state.artifact = None
+            state.current_story = None
+
+        if not state.pending_stories:
             log.info("No more stories in backlog.")
             await ctx.send_message(
                 DeploymentStatus(
@@ -48,10 +42,11 @@ class BacklogManager(Executor):
             )
             return
 
-        current_story = stories.pop(0)
+        # Pop next story
+        current_story = state.pending_stories.pop(0)
+        state.current_story = current_story
 
-        ctx.set_state(CURRENT_STORY, current_story.model_dump())
-        ctx.set_state(PENDING_STORIES, [s.model_dump() for s in stories])
+        set_workflow_state(ctx, state)
 
         log.info(f"Starting work on: {current_story.title}")
 

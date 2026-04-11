@@ -1,10 +1,7 @@
 import asyncio
 from config import openai_coder_client, openai_chat_client, setup_observability
 from models import DeploymentStatus
-from agents.orchestration import (
-    BacklogManager,
-    End,
-)
+from agents.orchestration import BacklogManager, End
 from agents.devops import DevOps
 from agents.product_owner import ProductOwner
 from agents.reviewer import Reviewer
@@ -28,7 +25,9 @@ async def run_sdlc_workflow():
     end = End()
 
     builder = WorkflowBuilder(start_executor=product_owner)
+
     builder.add_edge(product_owner, manager)
+
     builder.add_switch_case_edge_group(
         manager,
         [
@@ -41,7 +40,18 @@ async def run_sdlc_workflow():
             Default(target=developer),
         ],
     )
-    builder.add_edge(developer, reviewer)
+
+    builder.add_switch_case_edge_group(
+        developer,
+        [
+            Case(
+                condition=lambda res: isinstance(res, DeploymentStatus),
+                target=manager,
+            ),
+            Default(target=reviewer),
+        ],
+    )
+
     builder.add_switch_case_edge_group(
         reviewer,
         [
@@ -49,6 +59,7 @@ async def run_sdlc_workflow():
             Default(target=developer),
         ],
     )
+
     builder.add_switch_case_edge_group(
         qa,
         [
@@ -56,26 +67,27 @@ async def run_sdlc_workflow():
             Default(target=developer),
         ],
     )
+
     builder.add_edge(devops, manager)
 
     workflow = builder.build()
 
-    log.info("Starting Software Development Lifecycle Workflow")
     requirement = "Create a simple Todo API with FastAPI"
+    log.info(f"Starting SDLC workflow for: '{requirement}'")
+
     try:
-        log.info("Executing workflow steps...")
         async for event in workflow.run(requirement, stream=True):
             if event.type == "executor_started":
-                log.info(f"Moving to {event.executor_id}")
+                log.info(f"▶  {event.executor_id}")
             elif event.type == "executor_completed":
-                log.info(f"{event.executor_id} produced {type(event.output).__name__}")
+                log.info(f"✓  {event.executor_id} → {type(event.output).__name__}")
             elif event.type == "error":
-                log.error(f"Agent error in {event.executor_id}: {event.error}")
+                log.error(f"✗  {event.executor_id}: {event.error}")
 
-        log.info("Workflow execution stream finished.")
+        log.info("Workflow complete.")
 
     except Exception as e:
-        log.error(f"Workflow failed with fatal error: {e}", exc_info=True)
+        log.error(f"Workflow failed: {e}", exc_info=True)
 
 
 if __name__ == "__main__":

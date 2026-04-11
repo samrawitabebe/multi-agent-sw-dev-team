@@ -3,28 +3,64 @@ from agent_framework import WorkflowContext
 import logging
 import sys
 
-CURRENT_ARTIFACT: str = "current_artifact"
-CURRENT_STORY: str = "current_story"
-PENDING_STORIES: str = "pending_stories"
+from models import WorkflowState, CodeIncrement
+
+WORKFLOW_STATE: str = "workflow_state"
 
 
-def get_current_artifact(ctx: WorkflowContext[Any]) -> dict:
+def get_workflow_state(ctx: WorkflowContext[Any]) -> WorkflowState:
+    """
+    Deserialise WorkflowState from ctx.
+    """
     try:
-        return ctx.get_state(CURRENT_ARTIFACT)
-    except KeyError:
-        return {}
+        raw_state = ctx.get_state(WORKFLOW_STATE)
+        if not raw_state:
+            return WorkflowState()
+        return WorkflowState.model_validate(raw_state)
+    except Exception:
+        return WorkflowState()
 
 
-def get_current_story(ctx: WorkflowContext[Any]) -> dict:
-    try:
-        return ctx.get_state(CURRENT_STORY)
-    except KeyError:
-        return {}
+def set_workflow_state(ctx: WorkflowContext[Any], state: WorkflowState) -> None:
+    ctx.set_state(WORKFLOW_STATE, state.model_dump())
+
+
+def format_codebase(tree: dict[str, str]) -> str:
+    """
+    Render a {filename: content} dict into a clean, token-efficient string
+    suitable for inclusion in an LLM prompt.
+    """
+    if not tree:
+        return "(empty — no files yet)"
+    parts = []
+    for path, content in sorted(tree.items()):
+        parts.append(f"### {path}\n```\n{content}\n```")
+    return "\n\n".join(parts)
+
+
+def build_patch_context(artifact: CodeIncrement) -> str:
+    if not artifact:
+        return "No code available"
+
+    patch = artifact.patch
+
+    parts = []
+    for k, v in patch.added.items():
+        parts.append(f"### ADDED: {k}\n```\n{v}\n```")
+    for k, v in patch.modified.items():
+        parts.append(f"### MODIFIED: {k}\n```\n{v}\n```")
+    for k in patch.deleted:
+        parts.append(f"### DELETED: {k}")
+
+    return "\n\n".join(parts) if parts else "No changes in patch"
+
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
 
 
 class CustomFormatter(logging.Formatter):
-    """Adds colors and clean formatting for debugging."""
-
     grey = "\x1b[38;20m"
     yellow = "\x1b[33;20m"
     red = "\x1b[31;20m"
@@ -57,13 +93,65 @@ def get_logger(name: str):
 log = get_logger("SdlcMultiAgentLlm")
 
 
-def get_prompt(name: str, version: int | None = None):
-    """Fetches and caches the prompt from Langfuse."""
-    try:
-        from config import langfuse_client
+# ---------------------------------------------------------------------------
+# Prompt loading
+# ---------------------------------------------------------------------------
 
-        prompt = langfuse_client.get_prompt(name, version=version)
-        return prompt.prompt
-    except Exception as e:
-        log.error(f"Failed to fetch prompt '{name}' from Langfuse: {e}")
-        return None
+# Fallback prompts used when Langfuse is unavailable
+_FALLBACK_PROMPTS: dict[str, str] = {
+    "product-owner-agent-instructions": (
+        "You are a Product Owner. Given a project goal, decompose it into a "
+        "structured backlog of small, independently deliverable user stories. "
+        "Each story must have a clear title, description, and measurable acceptance criteria. "
+        "Return a valid JSON Backlog object."
+    ),
+    "developer-agent-instructions": (
+        "You are a senior software developer. Your job is to implement user stories by writing actual source code files.\n"
+        "CRITICAL RULES:\n"
+        "- You MUST always produce at least one file in the 'added' or 'modified' map. An empty patch is NEVER acceptable.\n"
+        "- Every new file must go in 'added'. Every changed file must go in 'modified'. Files to remove go in 'deleted'.\n"
+        "- The value for each key in 'added' and 'modified' is the FULL file content as a string — not a description, not a summary.\n"
+        "- Return ONLY the JSON CodeIncrement. Do not add explanation outside the JSON structure."
+    ),
+    "reviewer-agent-instructions": (
+        "You are a senior code reviewer. Review the provided code against the "
+        "acceptance criteria. Return a JSON ReviewResult with 'is_approved' (bool) "
+        "and 'feedback' (string). Be specific and constructive. "
+        "Approve only if ALL criteria are met and the code is clean."
+    ),
+    "qa-engineer-agent-instructions": (
+        "You are a QA Engineer. Verify the implementation against the acceptance criteria. "
+        "Check correctness, edge cases, and test coverage. "
+        "Return a JSON ReviewResult with 'is_approved' and 'feedback'."
+    ),
+}
+
+
+def get_prompt(name: str, version: int | None = None) -> str:
+    """
+    Fetches the prompt from Langfuse. Falls back to a hardcoded default if
+    Langfuse is unreachable, so agents always have a usable system prompt.
+    Raises RuntimeError only if no fallback exists for the requested name.
+
+    Set USE_LOCAL_PROMPTS=true in your .env to skip Langfuse entirely (useful
+    for local testing).
+    """
+    import os
+
+    if os.getenv("USE_LOCAL_PROMPTS", "").lower() not in ("1", "true", "yes"):
+        try:
+            from config import langfuse_client
+
+            prompt = langfuse_client.get_prompt(name, version=version)
+            return prompt.prompt
+        except Exception as e:
+            log.warning(f"Langfuse prompt '{name}' unavailable ({e}). Using fallback.")
+
+    fallback = _FALLBACK_PROMPTS.get(name)
+    if fallback:
+        return fallback
+
+    raise RuntimeError(
+        f"Prompt '{name}' not found in Langfuse and no fallback is defined. "
+        "Add a fallback to _FALLBACK_PROMPTS in utils.py."
+    )

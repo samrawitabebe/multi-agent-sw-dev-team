@@ -8,9 +8,7 @@ class ProductOwner(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "ProductOwner")
         self.client = client
-        product_owner_instructions = get_prompt(
-            "product-owner-agent-instructions"
-        )  # latest version by default
+        product_owner_instructions = get_prompt("product-owner-agent-instructions")
         self.agent = Agent(
             name="ProductOwnerAgent",
             instructions=product_owner_instructions,

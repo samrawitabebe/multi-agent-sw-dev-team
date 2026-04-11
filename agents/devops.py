@@ -1,10 +1,7 @@
 from agent_framework import Executor, handler, WorkflowContext
-from utils import (
-    get_current_artifact,
-)
 from config import repo
-from models import ReviewResult, DeploymentStatus, CodeIncrement
-from utils import log
+from models import ReviewResult, DeploymentStatus
+from utils import log, get_workflow_state
 
 
 class DevOps(Executor):
@@ -17,8 +14,19 @@ class DevOps(Executor):
     ) -> None:
         log.info("Merging verified code into the main branch (local disk)...")
 
-        artifact_data = get_current_artifact(ctx)
-        artifact = CodeIncrement(**artifact_data)
+        state = get_workflow_state(ctx)
+        artifact = state.artifact
+
+        if not artifact or not artifact.patch:
+            log.error("DevOps: no artifact found in state. Aborting.")
+            await ctx.send_message(
+                DeploymentStatus(
+                    environment="local",
+                    status="FAILED",
+                    details="No artifact to deploy.",
+                )
+            )
+            return
 
         repo.create_working_copy()
         working_tree = repo.read_working_tree()
@@ -31,10 +39,12 @@ class DevOps(Executor):
 
         repo.reset_working()
         repo.write_tree(working_tree, repo.working)
-
         repo.overwrite_main(repo.read_working_tree())
 
-        status = DeploymentStatus(
-            environment="local", status="success", details="Merged code to main branch."
+        await ctx.send_message(
+            DeploymentStatus(
+                environment="local",
+                status="success",
+                details="Merged code to main branch.",
+            )
         )
-        await ctx.send_message(status)
