@@ -29,7 +29,18 @@ class ReviewResult(BaseModel):
 
 class ExecutionResult(BaseModel):
     success: bool
-    output: str
+    exit_code: int
+    test_output: str
+    smoke_output: str
+
+    @property
+    def output(self) -> str:
+        parts = []
+        if self.test_output:
+            parts.append(f"=== Tests ===\n{self.test_output}")
+        if self.smoke_output:
+            parts.append(f"=== Smoke tests ===\n{self.smoke_output}")
+        return "\n\n".join(parts) if parts else "(no output)"
 
 
 class DeploymentStatus(BaseModel):

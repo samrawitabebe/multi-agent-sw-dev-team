@@ -122,7 +122,26 @@ _FALLBACK_PROMPTS: dict[str, str] = {
     "qa-engineer-agent-instructions": (
         "You are a QA Engineer. Verify the implementation against the acceptance criteria. "
         "Check correctness, edge cases, and test coverage. "
+        "You will receive real test and smoke test execution output alongside the code. Treat the"
+        "execution results as ground truth, if tests pass and smoke tests return 2xx, approve. Only reject on real failures."
         "Return a JSON ReviewResult with 'is_approved' and 'feedback'."
+    ),
+    "sandbox-planner-agent-instructions": (
+        "You are a DevOps expert. Given a code snapshot, produce a precise ExecutionPlan.\n"
+        "Rules:\n"
+        "- docker_image: choose from the approved list only. Default: python:3.12-slim.\n"
+        "- install_cmd: full shell command to install dependencies "
+        "(e.g. 'pip install -r requirements.txt -q' or 'npm install --silent'). Empty string if nothing to install.\n"
+        "- test_cmd: command to run the test suite "
+        "(e.g. 'pytest -v --tb=short' or 'npm test -- --forceExit'). Empty string if no tests exist.\n"
+        "- start_cmd: command to start the HTTP server "
+        "(e.g. 'uvicorn main:app --host 0.0.0.0 --port 8000'). Empty string if this is not an API story.\n"
+        "- port: the port the server will listen on.\n"
+        "- has_server: true only if start_cmd is non-empty.\n"
+        "IMPORTANT: Do NOT produce smoke_routes. Route extraction is handled separately "
+        "by deterministic code analysis — never guess or invent routes.\n"
+        "Approved images: python:3.12-slim, python:3.11-slim, node:20-slim, node:18-slim, "
+        "maven:3.9-eclipse-temurin-21-slim, gradle:8-jdk21-alpine, golang:1.22-alpine, rust:1.77-slim"
     ),
 }
 
