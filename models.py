@@ -49,6 +49,16 @@ class DeploymentStatus(BaseModel):
     details: str
 
 
+class HitlDecision(BaseModel):
+    """Records a single human intervention in the workflow."""
+
+    agent: str
+    reason: str
+    choice: int
+    label: str
+    guidance: str | None = None
+
+
 class WorkflowState(BaseModel):
     current_story: UserStory | None = None
     pending_stories: list[UserStory] = Field(default_factory=list)
@@ -56,3 +66,5 @@ class WorkflowState(BaseModel):
     execution_result: ExecutionResult | None = None
     revision_count: int = 0
     max_revisions: int = 3
+    human_guidance: str | None = None
+    hitl_decisions: list[HitlDecision] = Field(default_factory=list)

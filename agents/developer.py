@@ -1,4 +1,6 @@
 import asyncio
+import textwrap
+
 from agent_framework import Agent, Executor, handler, WorkflowContext
 from models import (
     ReviewResult,
@@ -16,20 +18,17 @@ from utils import (
     build_patch_context,
     format_codebase,
 )
+from hitl import request_human_input
 from config import repo
-import textwrap
 
 
 class Developer(Executor):
     def __init__(self, client: OpenAIChatClient, id: str | None = None):
         super().__init__(id=id or "Developer")
         self.client = client
-
-        developer_instructions = get_prompt("developer-agent-instructions")
-
         self.agent = Agent(
             name="DeveloperAgent",
-            instructions=developer_instructions,
+            instructions=get_prompt("developer-agent-instructions"),
             client=self.client,
         )
 
@@ -42,24 +41,33 @@ class Developer(Executor):
             raise ValueError("Developer missing current story")
 
         if isinstance(message, UserStory):
+            guidance_section = (
+                f"\nHuman Guidance:\n{state.human_guidance}\n"
+                if state.human_guidance
+                else ""
+            )
             return textwrap.dedent(f"""
                 Task: Implement the following user story.
-                
+
                 Title: {story.title}
                 Description: {story.description}
                 Acceptance Criteria:
                 {chr(10).join(f"- {c}" for c in story.acceptance_criteria)}
-
+                {guidance_section}
                 Existing Codebase:
                 {format_codebase(repo.read_main_tree())}
                 """).strip()
+
         elif isinstance(message, ReviewResult):
             artifact = state.artifact
             if not artifact:
                 raise ValueError("Developer revision requested without artifact")
 
-            code_context = build_patch_context(artifact)
-
+            guidance_section = (
+                f"\nHuman Guidance:\n{state.human_guidance}\n"
+                if state.human_guidance
+                else ""
+            )
             return textwrap.dedent(f"""
                 Task: Revise the implementation based on reviewer feedback.
 
@@ -70,12 +78,13 @@ class Developer(Executor):
 
                 Feedback:
                 {message.feedback}
-
+                {guidance_section}
                 Previous Code:
-                {code_context}
+                {build_patch_context(artifact)}
 
                 IMPORTANT: Your response must include ALL files needed (both existing and new/changed).
-                Do not omit files that were already correct — include them in 'modified' if changed, or re-include them in 'added' if new.
+                Do not omit files that were already correct — include them in 'modified' if changed,
+                or re-include them in 'added' if new.
                 """).strip()
         else:
             raise ValueError("Unsupported message type for Developer prompt.")
@@ -86,28 +95,69 @@ class Developer(Executor):
         message: UserStory | ReviewResult,
         ctx: WorkflowContext[CodeIncrement | DeploymentStatus],
     ) -> None:
-
         state = get_workflow_state(ctx)
 
         if isinstance(message, UserStory):
             log.info(f"Implementing new story: {message.title}")
+
         elif isinstance(message, ReviewResult):
             state.revision_count += 1
-            if state.revision_count > state.max_revisions:
-                log.error(
-                    f"[Dev]: Max revisions ({state.max_revisions}) reached for "
-                    f"'{state.current_story.title}'. Skipping story."
+
+            if state.revision_count >= state.max_revisions:
+                log.warning(
+                    f"Developer: max revisions ({state.max_revisions}) reached "
+                    f"for '{state.current_story.title}' — requesting human input."
                 )
-                set_workflow_state(ctx, state)
-                await ctx.send_message(
-                    DeploymentStatus(
-                        environment="local",
-                        status="SKIPPED",
-                        details=f"Story '{state.current_story.title}' skipped after {state.max_revisions} failed revisions.",
+                decision = await request_human_input(
+                    agent="Developer",
+                    reason=f"Max revisions ({state.max_revisions}) reached without passing QA/Review.",
+                    context={
+                        "Story": state.current_story.title,
+                        "Last feedback": message.feedback,
+                        "Revisions": state.revision_count,
+                    },
+                    options=[
+                        ("Retry", "Give the developer one more attempt"),
+                        ("Guidance", "Provide guidance and retry"),
+                        ("Skip", "Skip this story and move to the next"),
+                        ("Abort", "Stop the workflow entirely"),
+                    ],
+                    guidance_prompt="Enter guidance for the developer",
+                )
+                state.hitl_decisions.append(decision)
+
+                if decision.label == "Skip":
+                    set_workflow_state(ctx, state)
+                    await ctx.send_message(
+                        DeploymentStatus(
+                            environment="local",
+                            status="SKIPPED",
+                            details=f"Story '{state.current_story.title}' skipped by human after {state.max_revisions} revisions.",
+                        )
                     )
+                    return
+
+                if decision.label == "Abort":
+                    set_workflow_state(ctx, state)
+                    await ctx.send_message(
+                        DeploymentStatus(
+                            environment="local",
+                            status="ABORTED",
+                            details="Workflow aborted by human.",
+                        )
+                    )
+                    return
+
+                if decision.label == "Guidance" and decision.guidance:
+                    state.human_guidance = decision.guidance
+
+                # Retry or Guidance — reset revision count so the developer gets fresh attempts
+                state.revision_count = 0
+                log.info("Developer: retrying with human guidance.")
+            else:
+                log.info(
+                    f"Revising code based on feedback: {message.feedback[:500]}..."
                 )
-                return
-            log.info(f"Revising code based on feedback: {message.feedback[:100]}...")
 
         try:
             response = await asyncio.wait_for(
@@ -119,7 +169,7 @@ class Developer(Executor):
                 timeout=150.0,
             )
         except asyncio.TimeoutError:
-            log.error("The LLM took too long. Timing out.")
+            log.error("Developer: LLM timed out.")
             raise
 
         if response.value:
@@ -130,12 +180,12 @@ class Developer(Executor):
                 f"~{len(artifact.patch.modified)} modified, "
                 f"-{len(artifact.patch.deleted)} deleted"
             )
-
             state.artifact = artifact
+            # Clear guidance after it has been used
+            state.human_guidance = None
             set_workflow_state(ctx, state)
             log.info("Implementation complete.")
             await ctx.send_message(artifact)
-
         else:
             log.error("Developer: failed to generate a valid CodeIncrement.")
             raise ValueError("Developer: failed to generate a valid CodeIncrement.")

@@ -30,7 +30,7 @@ def check_connectivity():
 
     models = [m["id"] for m in response.json().get("data", [])]
     log.info(f"[E-INFRA] {len(models)} models available")
-    for m in models[:10]:
+    for m in models:
         log.info(f"  - {m}")
     return models
 

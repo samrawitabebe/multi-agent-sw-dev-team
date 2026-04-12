@@ -27,9 +27,13 @@ class BacklogManager(Executor):
         if isinstance(incoming, DeploymentStatus):
             if incoming.status == "SKIPPED":
                 log.warning(f"Story skipped: {incoming.details}")
+            elif incoming.status == "ABORTED":
+                log.error("Workflow aborted by human.")
+                return
             state.revision_count = 0
             state.artifact = None
             state.current_story = None
+            state.human_guidance = None
 
         if not state.pending_stories:
             log.info("No more stories in backlog.")

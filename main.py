@@ -33,7 +33,8 @@ async def run_sdlc_workflow():
         [
             Case(
                 condition=lambda res: (
-                    isinstance(res, DeploymentStatus) and res.status == "COMPLETE"
+                    isinstance(res, DeploymentStatus)
+                    and res.status in ("COMPLETE", "ABORTED")
                 ),
                 target=end,
             ),
@@ -55,6 +56,10 @@ async def run_sdlc_workflow():
     builder.add_switch_case_edge_group(
         reviewer,
         [
+            Case(
+                condition=lambda res: isinstance(res, DeploymentStatus),
+                target=manager,
+            ),
             Case(condition=lambda res: res.is_approved is True, target=qa),
             Default(target=developer),
         ],
@@ -68,7 +73,16 @@ async def run_sdlc_workflow():
         ],
     )
 
-    builder.add_edge(devops, manager)
+    builder.add_switch_case_edge_group(
+        devops,
+        [
+            Case(
+                condition=lambda res: isinstance(res, DeploymentStatus),
+                target=manager,
+            ),
+            Default(target=developer),  # ReviewResult(rejected) goes back to developer
+        ],
+    )
 
     workflow = builder.build()
 

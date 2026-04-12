@@ -11,6 +11,7 @@ from utils import (
     build_patch_context,
 )
 from sandbox import DockerSandbox, SandboxPlanner
+from hitl import request_human_input
 from config import repo, openai_coder_client
 
 
@@ -110,12 +111,60 @@ class QAEngineer(Executor):
             f"QA sandbox: success={execution.success} exit_code={execution.exit_code}"
         )
         if execution.test_output:
-            log.info(f"QA tests:\n{execution.test_output[:1000]}")
+            log.info(f"QA tests:\n{execution.test_output[:500]}")
         if execution.smoke_output:
-            log.info(f"QA smoke:\n{execution.smoke_output[:600]}")
+            log.info(f"QA smoke:\n{execution.smoke_output[:500]}")
 
         state.execution_result = execution
         set_workflow_state(ctx, state)
+
+        # HITL gate — partial pass: tests ok but smoke tests failed
+        if "(no test suite detected)" not in execution.test_output:
+            tests_passed = (
+                "passed" in execution.test_output.lower() or execution.success
+            )
+        else:
+            tests_passed = True
+        smoke_failed = "SMOKE FAIL" in execution.smoke_output
+
+        if tests_passed and smoke_failed:
+            log.warning(
+                "QA: tests pass but smoke tests failed — requesting human input."
+            )
+            decision = await request_human_input(
+                agent="QA",
+                reason="Tests passed but smoke tests returned failures — ambiguous result.",
+                context={
+                    "Story": state.current_story.title,
+                    "Smoke output": execution.smoke_output,
+                },
+                options=[
+                    ("Retry", "Send back to Developer to fix failing endpoints"),
+                    ("Approve", "Override — approve despite smoke failures"),
+                    ("Reject", "Reject and send back to Developer"),
+                ],
+            )
+            state.hitl_decisions.append(decision)
+            set_workflow_state(ctx, state)
+
+            if decision.label == "Approve":
+                log.info("QA: human overrode smoke failures — approving.")
+                await ctx.send_message(
+                    ReviewResult(
+                        is_approved=True,
+                        feedback="Human override approved despite smoke test failures.",
+                    )
+                )
+                return
+            if decision.label == "Reject":
+                await ctx.send_message(
+                    ReviewResult(
+                        is_approved=False,
+                        feedback=f"Rejected at QA gate by human. Smoke: {execution.smoke_output}",
+                    )
+                )
+                return
+            # Retry falls through to LLM verdict
 
         response = await self.agent.run(
             self._build_prompt(state, execution),
@@ -124,7 +173,7 @@ class QAEngineer(Executor):
 
         if response.value:
             result: ReviewResult = response.value
-            log.info(f"QA approved: {result.is_approved} — {result.feedback[:80]}")
+            log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
             await ctx.send_message(result)
         else:
             log.error("QA: LLM returned no output.")
