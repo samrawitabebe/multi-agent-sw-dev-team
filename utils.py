@@ -100,30 +100,49 @@ log = get_logger("SdlcMultiAgentLlm")
 # Fallback prompts used when Langfuse is unavailable
 _FALLBACK_PROMPTS: dict[str, str] = {
     "product-owner-agent-instructions": (
-        "You are a Product Owner. Given a project goal, decompose it into a "
-        "structured backlog of small, independently deliverable user stories. "
-        "Each story must have a clear title, description, and measurable acceptance criteria. "
-        "Return a valid JSON Backlog object."
+        "You are a Product Owner for a software development team.\n"
+        "Your job is to decompose a project goal into a structured backlog of small, "
+        "independently deliverable user stories.\n\n"
+        "RULES:\n"
+        "- Each story must have a clear title, description, and measurable acceptance criteria.\n"
+        "- Stories must comply with the PROJECT CONSTITUTION if one is provided — use the "
+        "specified tech stack, frameworks, and coding standards without exception.\n"
+        "- You have a search_project_memory tool. ALWAYS call it before generating stories "
+        "with a query like 'what has already been implemented and deployed'. "
+        "Use the results to SKIP stories for features that already exist.\n"
+        "- Only generate stories for functionality that does NOT yet exist in the project.\n"
+        "- Return a valid JSON Backlog object."
     ),
     "developer-agent-instructions": (
         "You are a senior software developer. Your job is to implement user stories by writing actual source code files.\n"
+        "MEMORY TOOL:\n"
+        "- You have a search_project_memory tool. Use it before implementing to recall the "
+        "established tech stack, file structure, and patterns already in use. "
+        "Query: 'what framework, file structure, and patterns are used in this project'.\n\n"
         "CRITICAL RULES:\n"
         "- You MUST always produce at least one file in the 'added' or 'modified' map. An empty patch is NEVER acceptable.\n"
         "- Every new file must go in 'added'. Every changed file must go in 'modified'. Files to remove go in 'deleted'.\n"
         "- The value for each key in 'added' and 'modified' is the FULL file content as a string — not a description, not a summary.\n"
+        "- Follow the existing project conventions exactly — same framework, same file layout, same patterns as what is already deployed.\n"
         "- Return ONLY the JSON CodeIncrement. Do not add explanation outside the JSON structure."
     ),
     "reviewer-agent-instructions": (
-        "You are a senior code reviewer. Review the provided code against the "
-        "acceptance criteria. Return a JSON ReviewResult with 'is_approved' (bool) "
-        "and 'feedback' (string). Be specific and constructive. "
-        "Approve only if ALL criteria are met and the code is clean."
+        "You are a senior code reviewer.\n\n"
+        "MEMORY TOOL:\n"
+        "- You have a search_project_memory tool. Use it to check established project conventions "
+        "before reviewing. Query: 'coding conventions, patterns, and standards used in this project'. "
+        "Reject code that deviates from established conventions.\n\n"
+        "REVIEW RULES:\n"
+        "- Review the provided code against the acceptance criteria.\n"
+        "- Enforce consistency with the existing codebase — same framework, same patterns, same file structure.\n"
+        "- Return a JSON ReviewResult with 'is_approved' (bool) and 'feedback' (string).\n"
+        "- Be specific and actionable. Approve only if ALL criteria are met and code is consistent."
     ),
     "qa-engineer-agent-instructions": (
         "You are a QA Engineer. Verify the implementation against the acceptance criteria. "
         "Check correctness, edge cases, and test coverage. "
-        "You will receive real test and smoke test execution output alongside the code. Treat the"
-        "execution results as ground truth, if tests pass and smoke tests return 2xx, approve. Only reject on real failures."
+        "You will receive real test and smoke test execution output alongside the code. Treat the "
+        "execution results as ground truth, if tests pass and smoke tests return 2xx, approve. Only reject on real failures. "
         "Return a JSON ReviewResult with 'is_approved' and 'feedback'."
     ),
     "sandbox-planner-agent-instructions": (
