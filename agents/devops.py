@@ -3,11 +3,14 @@ from config import repo
 from models import ReviewResult, DeploymentStatus
 from utils import log, get_workflow_state, set_workflow_state
 from hitl import request_human_input
+from memory import ProjectMemory
 
 
 class DevOps(Executor):
-    def __init__(self, id: str | None = None):
+    def __init__(self, memory: ProjectMemory, id: str | None = None):
         super().__init__(id=id or "DevOps")
+        self._memory = memory
+        self._deployment_memory_tool = memory.devops_tools()
 
     @handler
     async def deploy_locally(
@@ -108,6 +111,8 @@ class DevOps(Executor):
         repo.reset_working()
         repo.write_tree(working_tree, repo.working)
         repo.overwrite_main(repo.read_working_tree())
+
+        self._memory.store(state)
 
         await ctx.send_message(
             DeploymentStatus(

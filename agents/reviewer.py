@@ -9,17 +9,22 @@ from utils import (
     build_patch_context,
 )
 from hitl import request_human_input
+from memory import ProjectMemory
 import textwrap
 
 
 class Reviewer(Executor):
-    def __init__(self, client: OpenAIChatClient, id: str | None = None):
+    def __init__(
+        self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None
+    ):
         super().__init__(id=id or "Reviewer")
         self.client = client
+        self.memory = memory
         self.agent = Agent(
             name="ReviewerAgent",
             instructions=get_prompt("reviewer-agent-instructions"),
             client=self.client,
+            tools=memory.agent_tools(),
         )
 
     @staticmethod

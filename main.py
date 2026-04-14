@@ -8,20 +8,24 @@ from agents.reviewer import Reviewer
 from agents.qa import QAEngineer
 from agents.developer import Developer
 from agent_framework import Case, Default, WorkflowBuilder
+from memory import ProjectMemory
 from utils import log
 
 
-async def run_sdlc_workflow():
+async def run_sdlc_workflow(requirement: str, project_name: str):
     setup_observability()
     client = openai_chat_client()
     developer_client = openai_coder_client()
 
-    product_owner = ProductOwner(client=client)
+    # Memory is scoped to the user-provided project name
+    memory = ProjectMemory(project_name=project_name)
+
+    product_owner = ProductOwner(client=client, memory=memory)
     manager = BacklogManager()
-    developer = Developer(client=developer_client)
-    reviewer = Reviewer(client=client)
+    developer = Developer(client=developer_client, memory=memory)
+    reviewer = Reviewer(client=client, memory=memory)
     qa = QAEngineer(client=client)
-    devops = DevOps()
+    devops = DevOps(memory=memory)
     end = End()
 
     builder = WorkflowBuilder(start_executor=product_owner)
@@ -86,8 +90,7 @@ async def run_sdlc_workflow():
 
     workflow = builder.build()
 
-    requirement = "Create a simple Todo API with FastAPI"
-    log.info(f"Starting SDLC workflow for: '{requirement}'")
+    log.info(f"Starting SDLC workflow for: '{requirement}' (project: '{project_name}')")
 
     try:
         async for event in workflow.run(requirement, stream=True):
@@ -105,4 +108,7 @@ async def run_sdlc_workflow():
 
 
 if __name__ == "__main__":
-    asyncio.run(run_sdlc_workflow())
+    REQUIREMENT = "Create a simple Todo API with FastAPI"
+    PROJECT_NAME = "todo-api-fastapi"
+
+    asyncio.run(run_sdlc_workflow(requirement=REQUIREMENT, project_name=PROJECT_NAME))

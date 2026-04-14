@@ -6,7 +6,8 @@ Run directly: python debug_llm.py
 import requests
 import asyncio
 import json
-from config import API_KEY, BASE_URL, repo
+from config import OPENAI_API_KEY, OPENAI_BASE_URL, repo
+from memory import ProjectMemory
 from models import UserStory, CodeIncrement
 from agents.developer import Developer
 from agent_framework.openai import OpenAIChatClient
@@ -16,8 +17,8 @@ from utils import log
 def check_connectivity():
     try:
         response = requests.get(
-            f"{BASE_URL}/models",
-            headers={"Authorization": f"Bearer {API_KEY}"},
+            f"{OPENAI_BASE_URL}/models",
+            headers={"Authorization": f"Bearer {OPENAI_API_KEY}"},
             timeout=10,
         )
     except requests.RequestException as e:
@@ -35,10 +36,56 @@ def check_connectivity():
     return models
 
 
+def memory_client_test():
+    from memory import ProjectMemory
+
+    log.info("Testing ProjectMemory client...")
+    memory = ProjectMemory(project_name="todo-api-fastapi")
+    if memory._enabled and memory._client:
+        log.info("ProjectMemory initialized successfully!")
+        log.info("--- Testing search ---")
+        test = memory.search_project_memory("tech stack and file structure")
+        if test and "no relevant" not in test:
+            log.info(f"Memory recall test:\n{test}")
+        else:
+            log.info("Memory recall test: no memories yet for this project")
+
+        log.info("--- Testing store (write) ---")
+        try:
+            memory._client.add(
+                [
+                    {
+                        "role": "user",
+                        "content": "Test: project uses FastAPI on port 8000",
+                    }
+                ],
+                user_id=memory._user_id,
+                metadata={"story": "test", "revision_count": 0},
+            )
+            log.info("Store test: memory written successfully")
+
+            result = memory.search_project_memory("FastAPI port")
+            if result and "no relevant" not in result:
+                log.info(f"Round-trip test passed:\n{result}")
+            else:
+                log.warning(
+                    "Round-trip test: written memory not found — may take a moment to index"
+                )
+        except Exception as e:
+            log.error(f"Store test failed: {e}")
+    else:
+        log.warning(
+            "ProjectMemory is not enabled. Check configuration and dependencies."
+        )
+
+
 async def debug_developer_isolation():
     log.info("Developer Isolation Test")
-    client = OpenAIChatClient(model_id="mini", api_key=API_KEY, base_url=BASE_URL)
-    dev = Developer(client=client)
+    client = OpenAIChatClient(
+        model_id="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
+    )
+    memory = ProjectMemory(project_name="debug-project")
+    dev = Developer(client=client, memory=memory)
 
     mock_story = UserStory(
         title="Ping Route",
@@ -94,6 +141,7 @@ async def debug_developer_isolation():
 
 if __name__ == "__main__":
     models = check_connectivity()
+    memory_client_test()
     if models:
         asyncio.run(debug_developer_isolation())
     else:

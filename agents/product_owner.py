@@ -3,18 +3,23 @@ from models import Backlog
 from agent_framework.openai import OpenAIChatClient
 from utils import log, get_prompt
 from hitl import request_human_input
+from memory import ProjectMemory
 
 _MIN_STORIES = 5
 
 
 class ProductOwner(Executor):
-    def __init__(self, client: OpenAIChatClient, id: str | None = None):
+    def __init__(
+        self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None
+    ):
         super().__init__(id=id or "ProductOwner")
         self.client = client
+        self.memory = memory
         self.agent = Agent(
             name="ProductOwnerAgent",
             instructions=get_prompt("product-owner-agent-instructions"),
             client=self.client,
+            tools=memory.agent_tools(),
         )
 
     @handler

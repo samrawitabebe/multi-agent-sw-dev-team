@@ -16,11 +16,17 @@ from utils import log
 
 load_dotenv()
 
-API_KEY = os.getenv("OPENAI_API_KEY")
-BASE_URL = os.getenv("OPENAI_BASE_URL")
-MODEL_NAME = os.getenv("OPENAI_MODEL_NAME")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL")
+OPENAI_MODEL_NAME = os.getenv("OPENAI_MODEL_NAME")
+MEM0_API_KEY = os.getenv("MEM0_API_KEY")
+MEMORY_TOOLS_ENABLED = os.getenv("MEMORY_TOOLS_ENABLED", "true").lower() not in (
+    "0",
+    "false",
+    "no",
+)
 
-if not all([API_KEY, BASE_URL, MODEL_NAME]):
+if not all([OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL_NAME]):
     raise ValueError(
         "Missing variables in .env file. Ensure OPENAI_API_KEY, OPENAI_BASE_URL, and OPENAI_MODEL_NAME are set."
     )
@@ -32,11 +38,15 @@ repo.init_repo()
 
 def openai_chat_client() -> OpenAIChatClient:
     """Returns the configured OpenAI client."""
-    return OpenAIChatClient(model_id=MODEL_NAME, api_key=API_KEY, base_url=BASE_URL)
+    return OpenAIChatClient(
+        model_id=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
+    )
 
 
 def openai_coder_client() -> OpenAIChatClient:
-    return OpenAIChatClient(model_id="mini", api_key=API_KEY, base_url=BASE_URL)
+    return OpenAIChatClient(
+        model_id="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
+    )
 
 
 langfuse_client = get_client()

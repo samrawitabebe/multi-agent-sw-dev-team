@@ -20,16 +20,21 @@ from utils import (
 )
 from hitl import request_human_input
 from config import repo
+from memory import ProjectMemory
 
 
 class Developer(Executor):
-    def __init__(self, client: OpenAIChatClient, id: str | None = None):
+    def __init__(
+        self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None
+    ):
         super().__init__(id=id or "Developer")
         self.client = client
+        self.memory = memory
         self.agent = Agent(
             name="DeveloperAgent",
             instructions=get_prompt("developer-agent-instructions"),
             client=self.client,
+            tools=[memory.search_project_memory],
         )
 
     @staticmethod
@@ -54,8 +59,13 @@ class Developer(Executor):
                 Acceptance Criteria:
                 {chr(10).join(f"- {c}" for c in story.acceptance_criteria)}
                 {guidance_section}
-                Existing Codebase:
+                Existing Codebase (for reference only — do NOT copy unchanged files):
                 {format_codebase(repo.read_main_tree())}
+
+                CRITICAL: You MUST produce a non-empty patch. If the endpoint or feature
+                does not yet exist in the codebase above, add or modify the relevant files.
+                An empty patch (0 added, 0 modified, 0 deleted) means you did nothing — that
+                is NEVER acceptable for a new story implementation.
                 """).strip()
 
         elif isinstance(message, ReviewResult):
