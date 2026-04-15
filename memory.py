@@ -16,8 +16,8 @@ from typing import Annotated
 
 from pydantic import Field
 
-from utils import log
 from config import MEM0_API_KEY, MEMORY_TOOLS_ENABLED
+from utils import log
 
 
 def _sanitise(project_name: str) -> str:
@@ -47,10 +47,7 @@ class ProjectMemory:
 
     def _init(self) -> None:
         if not MEM0_API_KEY:
-            log.warning(
-                "ProjectMemory: MEM0_API_KEY not set — memory disabled. "
-                "Add MEM0_API_KEY to .env to enable."
-            )
+            log.warning("ProjectMemory: MEM0_API_KEY not set — memory disabled. Add MEM0_API_KEY to .env to enable.")
             return
         try:
             from mem0 import MemoryClient
@@ -169,9 +166,7 @@ class ProjectMemory:
         smoke_summary = ""
         if state.execution_result:
             smoke_lines = [
-                line
-                for line in state.execution_result.smoke_output.splitlines()
-                if line.startswith("SMOKE")
+                line for line in state.execution_result.smoke_output.splitlines() if line.startswith("SMOKE")
             ]
             smoke_summary = ", ".join(smoke_lines) or "(smoke tests skipped)"
 

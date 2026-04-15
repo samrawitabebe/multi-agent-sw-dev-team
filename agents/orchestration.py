@@ -1,6 +1,7 @@
-from agent_framework import Executor, handler, WorkflowContext
-from models import Backlog, UserStory, DeploymentStatus
-from utils import log, get_workflow_state, set_workflow_state
+from agent_framework import Executor, WorkflowContext, handler
+
+from models import Backlog, DeploymentStatus, UserStory
+from utils import get_workflow_state, log, set_workflow_state
 
 
 class BacklogManager(Executor):
@@ -18,9 +19,7 @@ class BacklogManager(Executor):
 
         # Initialize backlog if starting
         if isinstance(incoming, Backlog):
-            log.info(
-                f"Project '{incoming.project_name}' received. {len(incoming.stories)} stories found."
-            )
+            log.info(f"Project '{incoming.project_name}' received. {len(incoming.stories)} stories found.")
             state.pending_stories = incoming.stories
 
         # Reset per-story state on every DeploymentStatus (success or skipped)

@@ -1,32 +1,31 @@
 import asyncio
 import textwrap
 
-from agent_framework import Agent, Executor, handler, WorkflowContext
+from agent_framework import Agent, Executor, WorkflowContext, handler
+from agent_framework.openai import OpenAIChatClient
+
+from config import repo
+from hitl import request_human_input
+from memory import ProjectMemory
 from models import (
+    CodeIncrement,
+    DeploymentStatus,
     ReviewResult,
     UserStory,
-    CodeIncrement,
     WorkflowState,
-    DeploymentStatus,
 )
-from agent_framework.openai import OpenAIChatClient
 from utils import (
-    log,
-    get_prompt,
-    get_workflow_state,
-    set_workflow_state,
     build_patch_context,
     format_codebase,
+    get_prompt,
+    get_workflow_state,
+    log,
+    set_workflow_state,
 )
-from hitl import request_human_input
-from config import repo
-from memory import ProjectMemory
 
 
 class Developer(Executor):
-    def __init__(
-        self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None
-    ):
+    def __init__(self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None):
         super().__init__(id=id or "Developer")
         self.client = client
         self.memory = memory
@@ -38,19 +37,13 @@ class Developer(Executor):
         )
 
     @staticmethod
-    def build_user_prompt(
-        state: WorkflowState, message: UserStory | ReviewResult
-    ) -> str:
+    def build_user_prompt(state: WorkflowState, message: UserStory | ReviewResult) -> str:
         story = state.current_story
         if not story:
             raise ValueError("Developer missing current story")
 
         if isinstance(message, UserStory):
-            guidance_section = (
-                f"\nHuman Guidance:\n{state.human_guidance}\n"
-                if state.human_guidance
-                else ""
-            )
+            guidance_section = f"\nHuman Guidance:\n{state.human_guidance}\n" if state.human_guidance else ""
             return textwrap.dedent(f"""
                 Task: Implement the following user story.
 
@@ -73,11 +66,7 @@ class Developer(Executor):
             if not artifact:
                 raise ValueError("Developer revision requested without artifact")
 
-            guidance_section = (
-                f"\nHuman Guidance:\n{state.human_guidance}\n"
-                if state.human_guidance
-                else ""
-            )
+            guidance_section = f"\nHuman Guidance:\n{state.human_guidance}\n" if state.human_guidance else ""
             return textwrap.dedent(f"""
                 Task: Revise the implementation based on reviewer feedback.
 
@@ -115,8 +104,7 @@ class Developer(Executor):
 
             if state.revision_count >= state.max_revisions:
                 log.warning(
-                    f"Developer: max revisions ({state.max_revisions}) reached "
-                    f"for '{state.current_story.title}' — requesting human input."
+                    f"Developer: max revisions ({state.max_revisions}) reached for '{state.current_story.title}' — requesting human input."
                 )
                 decision = await request_human_input(
                     agent="Developer",
@@ -165,9 +153,7 @@ class Developer(Executor):
                 state.revision_count = 0
                 log.info("Developer: retrying with human guidance.")
             else:
-                log.info(
-                    f"Revising code based on feedback: {message.feedback[:500]}..."
-                )
+                log.info(f"Revising code based on feedback: {message.feedback[:500]}...")
 
         try:
             response = await asyncio.wait_for(

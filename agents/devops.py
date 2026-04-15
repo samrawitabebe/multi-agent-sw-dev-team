@@ -1,9 +1,10 @@
-from agent_framework import Executor, handler, WorkflowContext
+from agent_framework import Executor, WorkflowContext, handler
+
 from config import repo
-from models import ReviewResult, DeploymentStatus
-from utils import log, get_workflow_state, set_workflow_state
 from hitl import request_human_input
 from memory import ProjectMemory
+from models import DeploymentStatus, ReviewResult
+from utils import get_workflow_state, log, set_workflow_state
 
 
 class DevOps(Executor):
@@ -34,18 +35,11 @@ class DevOps(Executor):
 
         # --- HITL gate — always pause before deployment ---
         story_title = state.current_story.title if state.current_story else "Unknown"
-        revision_note = (
-            f"{state.revision_count} revision(s) needed"
-            if state.revision_count > 0
-            else "first attempt"
-        )
+        revision_note = f"{state.revision_count} revision(s) needed" if state.revision_count > 0 else "first attempt"
         smoke_summary = "(no execution result)"
         if state.execution_result:
             lines = state.execution_result.smoke_output.splitlines()
-            smoke_summary = (
-                "; ".join(line for line in lines if line.startswith("SMOKE"))
-                or "(smoke tests skipped)"
-            )
+            smoke_summary = "; ".join(line for line in lines if line.startswith("SMOKE")) or "(smoke tests skipped)"
 
         decision = await request_human_input(
             agent="DevOps",
@@ -55,9 +49,7 @@ class DevOps(Executor):
                 "Effort": revision_note,
                 "Smoke results": smoke_summary,
                 "Files changed": (
-                    f"+{len(artifact.patch.added)} added, "
-                    f"~{len(artifact.patch.modified)} modified, "
-                    f"-{len(artifact.patch.deleted)} deleted"
+                    f"+{len(artifact.patch.added)} added, ~{len(artifact.patch.modified)} modified, -{len(artifact.patch.deleted)} deleted"
                 ),
             },
             options=[

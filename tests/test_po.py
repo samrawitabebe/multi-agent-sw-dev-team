@@ -1,8 +1,10 @@
 import pytest
-from ..agents import ProductOwner
+from agent_framework import WorkflowBuilder
+
 from config import openai_chat_client
 from models import Backlog
-from agent_framework import WorkflowBuilder
+
+from ..agents import ProductOwner
 
 
 @pytest.mark.asyncio
@@ -26,8 +28,7 @@ async def test_po_backlog_generation():
                         assert len(item.stories) >= 1
                         assert item.project_name is not None
                         print(
-                            f"[Test Passed]: PO generated project '{item.project_name}' "
-                            f"with {len(item.stories)} stories."
+                            f"[Test Passed]: PO generated project '{item.project_name}' with {len(item.stories)} stories."
                         )
                         found_backlog = True
 

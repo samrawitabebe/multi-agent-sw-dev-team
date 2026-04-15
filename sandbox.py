@@ -31,7 +31,6 @@ from pydantic import BaseModel, Field, field_validator
 
 from models import ExecutionResult
 
-
 TIMEOUT_PLAN = 30
 TIMEOUT_INSTALL = 120
 TIMEOUT_TESTS = 60
@@ -88,9 +87,7 @@ def _py_install(tree: dict) -> str:
 
 
 def _py_test(tree: dict) -> str:
-    has = any(
-        f.startswith("test") or "/test" in f or f.endswith("_test.py") for f in tree
-    )
+    has = any(f.startswith("test") or "/test" in f or f.endswith("_test.py") for f in tree)
     return "pytest -v --tb=short --no-header" if has else ""
 
 
@@ -264,9 +261,7 @@ def _substitute_params(path: str) -> str:
     return path
 
 
-def _build_smoke_routes(
-    tree: dict[str, str], profile: RuntimeProfile, port: int
-) -> list[SmokeRoute]:
+def _build_smoke_routes(tree: dict[str, str], profile: RuntimeProfile, port: int) -> list[SmokeRoute]:
     """Deterministic — reads actual registered routes, never involves LLM."""
     raw = profile.routes_fn(tree)
     meaningful = [(m, p) for m, p in raw if not (m == "GET" and p == "/")]
@@ -274,11 +269,7 @@ def _build_smoke_routes(
     routes = []
     for method, path in pairs:
         clean = _substitute_params(path)
-        body = (
-            {"title": "smoke-test", "description": "sandbox test"}
-            if method in ("POST", "PUT", "PATCH")
-            else None
-        )
+        body = {"title": "smoke-test", "description": "sandbox test"} if method in ("POST", "PUT", "PATCH") else None
         routes.append(SmokeRoute(method=method, path=clean, body=body))
     return routes
 
@@ -330,6 +321,7 @@ class SandboxPlanner:
 
     def __init__(self, client):
         from agent_framework import Agent
+
         from utils import get_prompt
 
         self._agent = Agent(
@@ -338,9 +330,7 @@ class SandboxPlanner:
             client=client,
         )
 
-    async def plan(
-        self, tree: dict[str, str], profile: RuntimeProfile
-    ) -> tuple[ExecutionPlan, list[SmokeRoute]]:
+    async def plan(self, tree: dict[str, str], profile: RuntimeProfile) -> tuple[ExecutionPlan, list[SmokeRoute]]:
         from utils import format_codebase, log
 
         base_plan = _plan_from_profile(tree, profile)
@@ -361,20 +351,12 @@ class SandboxPlanner:
                     final_plan = response.value
                     log.info("SandboxPlanner: using LLM override plan.")
             except Exception as e:
-                log.warning(
-                    f"SandboxPlanner LLM call failed ({e}), using profile plan."
-                )
+                log.warning(f"SandboxPlanner LLM call failed ({e}), using profile plan.")
 
-        routes = (
-            _build_smoke_routes(tree, profile, final_plan.port)
-            if final_plan.has_server
-            else []
-        )
+        routes = _build_smoke_routes(tree, profile, final_plan.port) if final_plan.has_server else []
 
         log.info(
-            f"Sandbox plan: image={final_plan.docker_image} "
-            f"has_server={final_plan.has_server} "
-            f"routes={len(routes)}"
+            f"Sandbox plan: image={final_plan.docker_image} has_server={final_plan.has_server} routes={len(routes)}"
         )
         return final_plan, routes
 
@@ -468,11 +450,7 @@ class DockerSandbox:
     async def _phase_tests(self, workdir: Path, plan: ExecutionPlan) -> str:
         if not plan.test_cmd:
             return "(no test suite detected)"
-        full_cmd = (
-            f"{plan.install_cmd} && {plan.test_cmd}"
-            if plan.install_cmd
-            else plan.test_cmd
-        )
+        full_cmd = f"{plan.install_cmd} && {plan.test_cmd}" if plan.install_cmd else plan.test_cmd
         code, output = await _run(
             "docker",
             "run",
@@ -489,9 +467,7 @@ class DockerSandbox:
         )
         return output
 
-    async def _phase_smoke(
-        self, workdir: Path, plan: ExecutionPlan, routes: list[SmokeRoute]
-    ) -> str:
+    async def _phase_smoke(self, workdir: Path, plan: ExecutionPlan, routes: list[SmokeRoute]) -> str:
         if not plan.has_server or not plan.start_cmd:
             return "(no server — smoke tests skipped)"
         if not routes:

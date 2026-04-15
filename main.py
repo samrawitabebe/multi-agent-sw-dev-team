@@ -1,14 +1,16 @@
 import asyncio
-from config import openai_coder_client, openai_chat_client, setup_observability
-from models import DeploymentStatus
-from agents.orchestration import BacklogManager, End
-from agents.devops import DevOps
-from agents.product_owner import ProductOwner
-from agents.reviewer import Reviewer
-from agents.qa import QAEngineer
-from agents.developer import Developer
+
 from agent_framework import Case, Default, WorkflowBuilder
+
+from agents.developer import Developer
+from agents.devops import DevOps
+from agents.orchestration import BacklogManager, End
+from agents.product_owner import ProductOwner
+from agents.qa import QAEngineer
+from agents.reviewer import Reviewer
+from config import openai_chat_client, openai_coder_client, setup_observability
 from memory import ProjectMemory
+from models import DeploymentStatus
 from utils import log
 
 
@@ -36,10 +38,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
         manager,
         [
             Case(
-                condition=lambda res: (
-                    isinstance(res, DeploymentStatus)
-                    and res.status in ("COMPLETE", "ABORTED")
-                ),
+                condition=lambda res: isinstance(res, DeploymentStatus) and res.status in ("COMPLETE", "ABORTED"),
                 target=end,
             ),
             Default(target=developer),

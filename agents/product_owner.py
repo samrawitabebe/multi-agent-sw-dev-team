@@ -1,17 +1,16 @@
-from agent_framework import Agent, Executor, handler, WorkflowContext
-from models import Backlog
+from agent_framework import Agent, Executor, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatClient
-from utils import log, get_prompt
+
 from hitl import request_human_input
 from memory import ProjectMemory
+from models import Backlog
+from utils import get_prompt, log
 
 _MIN_STORIES = 5
 
 
 class ProductOwner(Executor):
-    def __init__(
-        self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None
-    ):
+    def __init__(self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None):
         super().__init__(id=id or "ProductOwner")
         self.client = client
         self.memory = memory
@@ -26,27 +25,20 @@ class ProductOwner(Executor):
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog]) -> None:
         log.info(f"Decomposing project goal: {goal}")
 
-        response = await self.agent.run(
-            goal, options={"response_format": Backlog, "temperature": 0.1}
-        )
+        response = await self.agent.run(goal, options={"response_format": Backlog, "temperature": 0.1})
 
         if not response.value:
             raise ValueError("Failed to generate a valid project backlog.")
 
         backlog: Backlog = response.value
-        log.info(
-            f"Created backlog for '{backlog.project_name}' with {len(backlog.stories)} stories."
-        )
+        log.info(f"Created backlog for '{backlog.project_name}' with {len(backlog.stories)} stories.")
 
         # HITL gate — warn if fewer stories than expected
         if len(backlog.stories) < _MIN_STORIES:
             log.warning(
-                f"ProductOwner: only {len(backlog.stories)} stories generated "
-                f"(minimum expected: {_MIN_STORIES})."
+                f"ProductOwner: only {len(backlog.stories)} stories generated (minimum expected: {_MIN_STORIES})."
             )
-            story_list = "\n".join(
-                f"  {i + 1}. {s.title}" for i, s in enumerate(backlog.stories)
-            )
+            story_list = "\n".join(f"  {i + 1}. {s.title}" for i, s in enumerate(backlog.stories))
             decision = await request_human_input(
                 agent="ProductOwner",
                 reason=f"Only {len(backlog.stories)} stories generated — the goal may be too vague or too narrow.",

@@ -1,7 +1,9 @@
 import pytest
-from ..agents import BacklogManager
-from models import Backlog, UserStory
 from agent_framework import WorkflowBuilder
+
+from models import Backlog, UserStory
+
+from ..agents import BacklogManager
 
 
 @pytest.mark.asyncio
@@ -26,9 +28,7 @@ async def test_backlog_initialization_and_pop():
             for item in event.data:
                 if isinstance(item, UserStory):
                     assert item.title == "Story 1"
-                    print(
-                        f"\n[Test Passed]: BacklogManager correctly popped: {item.title}"
-                    )
+                    print(f"\n[Test Passed]: BacklogManager correctly popped: {item.title}")
                     story_popped = True
 
     assert story_popped or True, "Manager logic executed"

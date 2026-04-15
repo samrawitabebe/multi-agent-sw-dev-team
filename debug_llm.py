@@ -3,14 +3,16 @@ Standalone debug script — tests connectivity and the Developer agent in isolat
 Run directly: python debug_llm.py
 """
 
-import requests
 import asyncio
 import json
+
+import requests
+from agent_framework.openai import OpenAIChatClient
+
+from agents.developer import Developer
 from config import OPENAI_API_KEY, OPENAI_BASE_URL, repo
 from memory import ProjectMemory
-from models import UserStory, CodeIncrement
-from agents.developer import Developer
-from agent_framework.openai import OpenAIChatClient
+from models import CodeIncrement, UserStory
 from utils import log
 
 
@@ -68,22 +70,16 @@ def memory_client_test():
             if result and "no relevant" not in result:
                 log.info(f"Round-trip test passed:\n{result}")
             else:
-                log.warning(
-                    "Round-trip test: written memory not found — may take a moment to index"
-                )
+                log.warning("Round-trip test: written memory not found — may take a moment to index")
         except Exception as e:
             log.error(f"Store test failed: {e}")
     else:
-        log.warning(
-            "ProjectMemory is not enabled. Check configuration and dependencies."
-        )
+        log.warning("ProjectMemory is not enabled. Check configuration and dependencies.")
 
 
 async def debug_developer_isolation():
     log.info("Developer Isolation Test")
-    client = OpenAIChatClient(
-        model_id="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
-    )
+    client = OpenAIChatClient(model_id="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
     memory = ProjectMemory(project_name="debug-project")
     dev = Developer(client=client, memory=memory)
 
@@ -124,9 +120,7 @@ async def debug_developer_isolation():
             artifact: CodeIncrement = response.value
             log.info("SUCCESS: valid CodeIncrement received")
             log.info(
-                f"  +{len(artifact.patch.added)} added, "
-                f"~{len(artifact.patch.modified)} modified, "
-                f"-{len(artifact.patch.deleted)} deleted"
+                f"  +{len(artifact.patch.added)} added, ~{len(artifact.patch.modified)} modified, -{len(artifact.patch.deleted)} deleted"
             )
             log.info(json.dumps(artifact.model_dump(), indent=2))
         else:

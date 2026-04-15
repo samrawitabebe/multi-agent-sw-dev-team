@@ -1,9 +1,10 @@
-from typing import Any
-from agent_framework import WorkflowContext
 import logging
 import sys
+from typing import Any
 
-from models import WorkflowState, CodeIncrement
+from agent_framework import WorkflowContext
+
+from models import CodeIncrement, WorkflowState
 
 WORKFLOW_STATE: str = "workflow_state"
 
@@ -190,6 +191,5 @@ def get_prompt(name: str, version: int | None = None) -> str:
         return fallback
 
     raise RuntimeError(
-        f"Prompt '{name}' not found in Langfuse and no fallback is defined. "
-        "Add a fallback to _FALLBACK_PROMPTS in utils.py."
+        f"Prompt '{name}' not found in Langfuse and no fallback is defined. Add a fallback to _FALLBACK_PROMPTS in utils.py."
     )

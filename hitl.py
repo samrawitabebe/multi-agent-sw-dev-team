@@ -16,7 +16,6 @@ from typing import Any
 
 from models import HitlDecision
 
-
 # ANSI colours for terminal output
 _BOLD = "\033[1m"
 _CYAN = "\033[36m"
@@ -86,9 +85,7 @@ async def request_human_input(
             )
         except (EOFError, KeyboardInterrupt):
             # Non-interactive environment or Ctrl+C — default to first option
-            print(
-                f"\n{_YELLOW}[HITL] No input received, defaulting to option 1.{_RESET}"
-            )
+            print(f"\n{_YELLOW}[HITL] No input received, defaulting to option 1.{_RESET}")
             raw = "1"
 
         if raw.isdigit() and 1 <= int(raw) <= len(options):
@@ -119,6 +116,4 @@ async def request_human_input(
             print(f"{_CYAN}{_LINE}{_RESET}\n")
             return decision
         else:
-            print(
-                f"  {_RED}Invalid choice. Enter a number between 1 and {len(options)}.{_RESET}"
-            )
+            print(f"  {_RED}Invalid choice. Enter a number between 1 and {len(options)}.{_RESET}")

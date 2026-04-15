@@ -1,17 +1,15 @@
-from pathlib import Path
-from agent_framework.openai import OpenAIChatClient
-
-from langfuse import get_client
-
 import os
-from dotenv import load_dotenv
-
-from repository import Repository
+from pathlib import Path
 
 from agent_framework.observability import (
     configure_otel_providers,
     enable_instrumentation,
 )
+from agent_framework.openai import OpenAIChatClient
+from dotenv import load_dotenv
+from langfuse import get_client
+
+from repository import Repository
 from utils import log
 
 load_dotenv()
@@ -38,15 +36,11 @@ repo.init_repo()
 
 def openai_chat_client() -> OpenAIChatClient:
     """Returns the configured OpenAI client."""
-    return OpenAIChatClient(
-        model_id=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
-    )
+    return OpenAIChatClient(model_id=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
 
 def openai_coder_client() -> OpenAIChatClient:
-    return OpenAIChatClient(
-        model_id="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
-    )
+    return OpenAIChatClient(model_id="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
 
 langfuse_client = get_client()

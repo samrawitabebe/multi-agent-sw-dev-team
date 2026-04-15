@@ -1,7 +1,7 @@
-from pathlib import Path
-import shutil
-import json
 import datetime
+import json
+import shutil
+from pathlib import Path
 from typing import Dict
 
 
@@ -103,9 +103,7 @@ class Repository:
 
         # Snapshot before overwrite
         ts = datetime.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
-        safe_title = "".join(
-            c if c.isalnum() or c in "-_" else "_" for c in story_title
-        )[:40]
+        safe_title = "".join(c if c.isalnum() or c in "-_" else "_" for c in story_title)[:40]
         commit_slug = f"{ts}_{safe_title}" if safe_title else ts
         commit_dir = self.commits / commit_slug
         commit_dir.mkdir(parents=True, exist_ok=True)
@@ -121,9 +119,7 @@ class Repository:
             "files_modified": list(patch.modified.keys()),
             "files_deleted": list(patch.deleted),
         }
-        (commit_dir / "_meta.json").write_text(
-            json.dumps(meta, indent=2), encoding="utf-8"
-        )
+        (commit_dir / "_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
         # Overwrite main
         if self.main.exists():
@@ -143,10 +139,4 @@ class Repository:
     def list_commits(self) -> list[str]:
         if not self.commits.exists():
             return []
-        return sorted(
-            [
-                d.name
-                for d in self.commits.iterdir()
-                if d.is_dir() and not d.name.startswith("_")
-            ]
-        )
+        return sorted([d.name for d in self.commits.iterdir() if d.is_dir() and not d.name.startswith("_")])

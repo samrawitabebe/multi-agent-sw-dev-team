@@ -1,22 +1,22 @@
-from agent_framework import Agent, Executor, handler, WorkflowContext
-from models import ReviewResult, CodeIncrement, DeploymentStatus
+import textwrap
+
+from agent_framework import Agent, Executor, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatClient
-from utils import (
-    log,
-    get_prompt,
-    get_workflow_state,
-    set_workflow_state,
-    build_patch_context,
-)
+
 from hitl import request_human_input
 from memory import ProjectMemory
-import textwrap
+from models import CodeIncrement, DeploymentStatus, ReviewResult
+from utils import (
+    build_patch_context,
+    get_prompt,
+    get_workflow_state,
+    log,
+    set_workflow_state,
+)
 
 
 class Reviewer(Executor):
-    def __init__(
-        self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None
-    ):
+    def __init__(self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None):
         super().__init__(id=id or "Reviewer")
         self.client = client
         self.memory = memory
@@ -41,17 +41,13 @@ class Reviewer(Executor):
             """).strip()
 
     @handler
-    async def review_code(
-        self, code: CodeIncrement, ctx: WorkflowContext[ReviewResult | DeploymentStatus]
-    ) -> None:
+    async def review_code(self, code: CodeIncrement, ctx: WorkflowContext[ReviewResult | DeploymentStatus]) -> None:
         log.info("Analyzing implementation against requirements...")
 
         state = get_workflow_state(ctx)
         if not state.current_story:
             log.error("Reviewer: no current story in state.")
-            await ctx.send_message(
-                ReviewResult(is_approved=False, feedback="Missing requirement context.")
-            )
+            await ctx.send_message(ReviewResult(is_approved=False, feedback="Missing requirement context."))
             return
 
         response = await self.agent.run(
@@ -61,11 +57,7 @@ class Reviewer(Executor):
 
         if not response.value:
             log.error("Reviewer failed to produce valid output.")
-            await ctx.send_message(
-                ReviewResult(
-                    is_approved=False, feedback="Reviewer failed to evaluate code."
-                )
-            )
+            await ctx.send_message(ReviewResult(is_approved=False, feedback="Reviewer failed to evaluate code."))
             return
 
         result: ReviewResult = response.value
@@ -74,10 +66,7 @@ class Reviewer(Executor):
         # HITL gate — trigger on second consecutive rejection
         # revision_count > 1 means the developer has already revised at least once
         if not result.is_approved and state.revision_count >= 2:
-            log.warning(
-                f"Reviewer: consecutive rejection (revision {state.revision_count}) — "
-                "requesting human review."
-            )
+            log.warning(f"Reviewer: consecutive rejection (revision {state.revision_count}) — requesting human review.")
             decision = await request_human_input(
                 agent="Reviewer",
                 reason=f"Consecutive rejection on revision {state.revision_count} — possible oscillation.",

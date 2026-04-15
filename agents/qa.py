@@ -1,18 +1,19 @@
 import textwrap
 
-from agent_framework import Agent, Executor, handler, WorkflowContext
-from models import ReviewResult, WorkflowState, ExecutionResult
+from agent_framework import Agent, Executor, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatClient
+
+from config import openai_coder_client, repo
+from hitl import request_human_input
+from models import ExecutionResult, ReviewResult, WorkflowState
+from sandbox import DockerSandbox, SandboxPlanner
 from utils import (
-    log,
+    build_patch_context,
     get_prompt,
     get_workflow_state,
+    log,
     set_workflow_state,
-    build_patch_context,
 )
-from sandbox import DockerSandbox, SandboxPlanner
-from hitl import request_human_input
-from config import repo, openai_coder_client
 
 
 class QAEngineer(Executor):
@@ -79,9 +80,7 @@ class QAEngineer(Executor):
             """).strip()
 
     @handler
-    async def verify_tests(
-        self, review: ReviewResult, ctx: WorkflowContext[ReviewResult]
-    ) -> None:
+    async def verify_tests(self, review: ReviewResult, ctx: WorkflowContext[ReviewResult]) -> None:
         log.info("QA evaluating test coverage and readiness...")
 
         if not review.is_approved:
@@ -93,11 +92,7 @@ class QAEngineer(Executor):
 
         if not state.artifact or not state.current_story:
             log.error("QA: missing artifact or story in state.")
-            await ctx.send_message(
-                ReviewResult(
-                    is_approved=False, feedback="QA: missing context in state."
-                )
-            )
+            await ctx.send_message(ReviewResult(is_approved=False, feedback="QA: missing context in state."))
             return
 
         log.info("QA: running sandbox...")
@@ -107,9 +102,7 @@ class QAEngineer(Executor):
             acceptance_criteria=state.current_story.acceptance_criteria,
         )
 
-        log.info(
-            f"QA sandbox: success={execution.success} exit_code={execution.exit_code}"
-        )
+        log.info(f"QA sandbox: success={execution.success} exit_code={execution.exit_code}")
         if execution.test_output:
             log.info(f"QA tests:\n{execution.test_output[:500]}")
         if execution.smoke_output:
@@ -120,17 +113,13 @@ class QAEngineer(Executor):
 
         # HITL gate — partial pass: tests ok but smoke tests failed
         if "(no test suite detected)" not in execution.test_output:
-            tests_passed = (
-                "passed" in execution.test_output.lower() or execution.success
-            )
+            tests_passed = "passed" in execution.test_output.lower() or execution.success
         else:
             tests_passed = True
         smoke_failed = "SMOKE FAIL" in execution.smoke_output
 
         if tests_passed and smoke_failed:
-            log.warning(
-                "QA: tests pass but smoke tests failed — requesting human input."
-            )
+            log.warning("QA: tests pass but smoke tests failed — requesting human input.")
             decision = await request_human_input(
                 agent="QA",
                 reason="Tests passed but smoke tests returned failures — ambiguous result.",
@@ -177,8 +166,4 @@ class QAEngineer(Executor):
             await ctx.send_message(result)
         else:
             log.error("QA: LLM returned no output.")
-            await ctx.send_message(
-                ReviewResult(
-                    is_approved=False, feedback="QA failed to produce a verdict."
-                )
-            )
+            await ctx.send_message(ReviewResult(is_approved=False, feedback="QA failed to produce a verdict."))
