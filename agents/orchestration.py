@@ -1,6 +1,6 @@
 from agent_framework import Executor, WorkflowContext, handler
 
-from models import Backlog, DeploymentStatus, UserStory
+from models import Backlog, DeploymentStatus, HitlDecision, UserStory
 from utils import get_workflow_state, log, set_workflow_state
 
 
@@ -61,5 +61,5 @@ class End(Executor):
         super().__init__(id=id or "end")
 
     @handler
-    async def finalize(self, data: DeploymentStatus, ctx: WorkflowContext) -> None:
+    async def finalize(self, data: DeploymentStatus | HitlDecision, ctx: WorkflowContext) -> None:
         log.info("Project completed successfully!")

@@ -79,7 +79,7 @@ class QAEngineer(Executor):
             """).strip()
 
     @handler
-    async def verify_tests(self, review: ReviewResult, ctx: WorkflowContext[ReviewResult]) -> None:
+    async def verify_tests(self, review: ReviewResult, ctx: WorkflowContext[ReviewResult | HitlRequest]) -> None:
         log.info("QA evaluating test coverage and readiness...")
 
         if not review.is_approved:

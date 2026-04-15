@@ -173,6 +173,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
             Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Reviewer", target=reviewer),
             Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "QA", target=qa),
             Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "DevOps", target=devops),
+            Default(target=end),
         ],
     )
 
@@ -180,18 +181,24 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
 
     log.info(f"Starting SDLC workflow for: '{requirement}' (project: '{project_name}')")
 
-    try:
-        async for event in workflow.run(requirement, stream=True):
+    async def _drain(stream) -> dict:
+        responses = {}
+        async for event in stream:
             if event.type == "executor_started":
                 log.info(f"▶  {event.executor_id}")
             elif event.type == "executor_completed":
                 log.info(f"✓  {event.executor_id} → {type(event.output).__name__}")
             elif event.type == "request_info":
-                decision = await _terminal_hitl_prompt(event.request_data)
-                await workflow.send_response(event.request_id, decision)
+                decision = await _terminal_hitl_prompt(event.data)
+                responses[event.request_id] = decision
             elif event.type == "error":
                 log.error(f"✗  {event.executor_id}: {event.error}")
+        return responses
 
+    try:
+        pending = await _drain(workflow.run(requirement, stream=True))
+        while pending:
+            pending = await _drain(workflow.run(stream=True, responses=pending))
         log.info("Workflow complete.")
 
     except Exception as e:

@@ -117,23 +117,28 @@ Query: "what has already been implemented and deployed in this project"
 If memories exist, read them carefully. Do NOT generate stories for
 functionality that is already deployed.
 
-## STEP 2 — Read the PROJECT CONSTITUTION
-A PROJECT CONSTITUTION will be provided in your prompt. It defines:
-- The required tech stack and frameworks
-- File structure conventions
-- Coding and API design rules
-You MUST enforce every rule in the constitution inside each story's
-acceptance criteria. For example, if the constitution requires FastAPI,
-every story involving a web endpoint must explicitly say "implement using
-FastAPI" in its acceptance criteria.
+## STEP 2 — Enforce the PROJECT CONSTITUTION
+The constitution below defines the required tech stack, file structure,
+and coding rules. You MUST enforce every rule inside each story's
+acceptance criteria. If the constitution requires FastAPI, every story
+involving a web endpoint must explicitly say "use FastAPI" in its criteria.
 
-## Story format rules
-- title: short imperative phrase (e.g. "Add Create Todo endpoint")
-- description: what the story does and why, from the user's perspective
-- acceptance_criteria: a list of SPECIFIC, TESTABLE conditions.
-  Each criterion must reference the exact framework, file, or behaviour
-  required. Vague criteria like "code should work" are not acceptable.
-  Example: "GET /api/v1/todos returns a 200 JSON array of todo objects"
+PROJECT CONSTITUTION
+====================
+{{project_constitution}}
+====================
+
+## Backlog format
+- project_name: a short kebab-case slug derived ONLY from the PROJECT GOAL.
+  Example: goal "Create a simple Todo API with FastAPI" → project_name "todo-api-fastapi".
+  NEVER use tool names, function names, or memory result strings as the project_name.
+- stories: list of user stories, each with:
+  - title: short imperative phrase (e.g. "Add Create Todo endpoint")
+  - description: what the story does and why, from the user's perspective
+  - acceptance_criteria: a list of SPECIFIC, TESTABLE conditions.
+    Each criterion must reference the exact framework, file, or behaviour required.
+    Vague criteria like "code should work" are not acceptable.
+    Example: "GET /api/v1/todos returns a 200 JSON array of todo objects"
 
 ## Output
 Return ONLY a valid JSON Backlog object. No prose outside the JSON.
@@ -257,7 +262,17 @@ Approved images:
 }
 
 
-def get_prompt(name: str, version: int | None = None) -> str:
+def _compile_prompt(template: str, variables: dict) -> str:
+    import re
+
+    return re.sub(
+        r"\{\{(\w+)\}\}",
+        lambda m: variables.get(m.group(1), m.group(0)),
+        template,
+    )
+
+
+def get_prompt(name: str, version: int | None = None, variables: dict | None = None) -> str:
     """
     Fetches the prompt from Langfuse. Falls back to a hardcoded default if
     Langfuse is unreachable, so agents always have a usable system prompt.
@@ -273,13 +288,13 @@ def get_prompt(name: str, version: int | None = None) -> str:
             from config import langfuse_client
 
             prompt = langfuse_client.get_prompt(name, version=version)
-            return prompt.prompt
+            return prompt.compile(**(variables or {}))
         except Exception as e:
             log.warning(f"Langfuse prompt '{name}' unavailable ({e}). Using fallback.")
 
     fallback = _FALLBACK_PROMPTS.get(name)
     if fallback:
-        return fallback
+        return _compile_prompt(fallback, variables or {})
 
     raise RuntimeError(
         f"Prompt '{name}' not found in Langfuse and no fallback is defined. "

@@ -16,7 +16,7 @@ class DevOps(Executor):
     async def deploy_locally(
         self,
         review: ReviewResult,
-        ctx: WorkflowContext[DeploymentStatus | ReviewResult],
+        ctx: WorkflowContext[DeploymentStatus | ReviewResult | HitlRequest],
     ) -> None:
         state = get_workflow_state(ctx)
         artifact = state.artifact
