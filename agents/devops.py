@@ -1,10 +1,9 @@
 from agent_framework import Executor, WorkflowContext, handler
 
 from config import repo
-from hitl import request_human_input
 from memory import ProjectMemory
-from models import DeploymentStatus, ReviewResult
-from utils import get_workflow_state, log, set_workflow_state
+from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest, ReviewResult
+from utils import get_workflow_state, log
 
 
 class DevOps(Executor):
@@ -33,7 +32,6 @@ class DevOps(Executor):
             )
             return
 
-        # --- HITL gate — always pause before deployment ---
         story_title = state.current_story.title if state.current_story else "Unknown"
         revision_note = f"{state.revision_count} revision(s) needed" if state.revision_count > 0 else "first attempt"
         smoke_summary = "(no execution result)"
@@ -41,26 +39,35 @@ class DevOps(Executor):
             lines = state.execution_result.smoke_output.splitlines()
             smoke_summary = "; ".join(line for line in lines if line.startswith("SMOKE")) or "(smoke tests skipped)"
 
-        decision = await request_human_input(
-            agent="DevOps",
-            reason="Ready to merge story to main branch.",
-            context={
-                "Story": story_title,
-                "Effort": revision_note,
-                "Smoke results": smoke_summary,
-                "Files changed": (
-                    f"+{len(artifact.patch.added)} added, ~{len(artifact.patch.modified)} modified, -{len(artifact.patch.deleted)} deleted"
-                ),
-            },
-            options=[
-                ("Deploy", "Merge this story to main branch"),
-                ("Reject", "Send back to Developer for more work"),
-                ("Skip", "Skip this story without deploying"),
-                ("Abort", "Stop the workflow entirely"),
-            ],
+        await ctx.send_message(
+            HitlRequest(
+                return_to="DevOps",
+                agent="DevOps",
+                reason="Ready to merge story to main branch.",
+                context={
+                    "Story": story_title,
+                    "Effort": revision_note,
+                    "Smoke results": smoke_summary,
+                    "Files changed": f"+{len(artifact.patch.added)} added, ~{len(artifact.patch.modified)} modified, -{len(artifact.patch.deleted)} deleted",
+                },
+                options=[
+                    HitlOption(label="Deploy", description="Merge this story to main branch"),
+                    HitlOption(label="Reject", description="Send back to Developer for more work"),
+                    HitlOption(label="Skip", description="Skip this story without deploying"),
+                    HitlOption(label="Abort", description="Stop the workflow entirely"),
+                ],
+            )
         )
-        state.hitl_decisions.append(decision)
-        set_workflow_state(ctx, state)
+
+    @handler
+    async def handle_hitl_decision(
+        self,
+        decision: HitlDecision,
+        ctx: WorkflowContext[DeploymentStatus | ReviewResult],
+    ) -> None:
+        state = get_workflow_state(ctx)
+        artifact = state.artifact
+        story_title = state.current_story.title if state.current_story else "Unknown"
 
         if decision.label == "Reject":
             log.info("DevOps: human rejected deployment — sending back to Developer.")
@@ -85,14 +92,11 @@ class DevOps(Executor):
         if decision.label == "Abort":
             await ctx.send_message(
                 DeploymentStatus(
-                    environment="local",
-                    status="ABORTED",
-                    details="Workflow aborted by human at deployment gate.",
+                    environment="local", status="ABORTED", details="Workflow aborted by human at deployment gate."
                 )
             )
             return
 
-        # Deploy
         log.info("Merging verified code into the main branch (local disk)...")
         repo.create_working_copy()
         working_tree = repo.read_working_tree()
@@ -107,9 +111,5 @@ class DevOps(Executor):
         self._memory.store(state)
 
         await ctx.send_message(
-            DeploymentStatus(
-                environment="local",
-                status="success",
-                details="Merged code to main branch.",
-            )
+            DeploymentStatus(environment="local", status="success", details="Merged code to main branch.")
         )

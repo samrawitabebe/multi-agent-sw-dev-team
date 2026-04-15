@@ -4,14 +4,76 @@ from agent_framework import Case, Default, WorkflowBuilder
 
 from agents.developer import Developer
 from agents.devops import DevOps
+from agents.human_gate import HumanGate
 from agents.orchestration import BacklogManager, End
 from agents.product_owner import ProductOwner
 from agents.qa import QAEngineer
 from agents.reviewer import Reviewer
 from config import openai_chat_client, openai_coder_client, setup_observability
 from memory import ProjectMemory
-from models import DeploymentStatus
+from models import DeploymentStatus, HitlDecision, HitlRequest
 from utils import log
+
+_BOLD = "\033[1m"
+_CYAN = "\033[36m"
+_YELLOW = "\033[33m"
+_RED = "\033[31m"
+_RESET = "\033[0m"
+_LINE = "─" * 60
+
+
+async def _terminal_hitl_prompt(request: HitlRequest) -> HitlDecision:
+    print(f"\n{_BOLD}{_CYAN}{_LINE}{_RESET}")
+    print(f"{_BOLD}{_CYAN} 👤 HUMAN REVIEW REQUIRED — {request.agent}{_RESET}")
+    print(f"{_CYAN}{_LINE}{_RESET}")
+    print(f" {_BOLD}Reason:{_RESET} {request.reason}")
+    for key, value in request.context.items():
+        display = str(value)
+        if "\n" in display:
+            print(f" {_BOLD}{key}:{_RESET}")
+            for line in display.splitlines():
+                print(f"   {line}")
+        else:
+            print(f" {_BOLD}{key}:{_RESET} {display}")
+    print(f"{_CYAN}{_LINE}{_RESET}")
+    for i, opt in enumerate(request.options, 1):
+        print(f"  {_BOLD}[{i}]{_RESET} {_YELLOW}{opt.label}{_RESET} — {opt.description}")
+    print(f"{_CYAN}{_LINE}{_RESET}")
+
+    loop = asyncio.get_event_loop()
+    while True:
+        try:
+            raw = await loop.run_in_executor(
+                None, lambda: input(f" {_BOLD}Choice [1-{len(request.options)}]:{_RESET} ").strip()
+            )
+        except (EOFError, KeyboardInterrupt):
+            print(f"\n{_YELLOW}[HITL] No input received — defaulting to option 1.{_RESET}")
+            raw = "1"
+        if raw.isdigit() and 1 <= int(raw) <= len(request.options):
+            choice = int(raw)
+            label = request.options[choice - 1].label
+            guidance = None
+            if request.guidance_prompt and "guidance" in label.lower():
+                try:
+                    guidance = await loop.run_in_executor(
+                        None, lambda: input(f" {_BOLD}{request.guidance_prompt}:{_RESET} ").strip()
+                    )
+                except (EOFError, KeyboardInterrupt):
+                    guidance = ""
+            print(f"{_CYAN}{_LINE}{_RESET}")
+            print(f" {_BOLD}Decision:{_RESET} [{choice}] {_YELLOW}{label}{_RESET}")
+            if guidance:
+                print(f" {_BOLD}Guidance:{_RESET} {guidance}")
+            print(f"{_CYAN}{_LINE}{_RESET}\n")
+            return HitlDecision(
+                return_to=request.return_to,
+                agent=request.agent,
+                reason=request.reason,
+                choice=choice,
+                label=label,
+                guidance=guidance,
+            )
+        print(f"  {_RED}Invalid choice. Enter a number between 1 and {len(request.options)}.{_RESET}")
 
 
 async def run_sdlc_workflow(requirement: str, project_name: str):
@@ -28,11 +90,18 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     reviewer = Reviewer(client=client, memory=memory)
     qa = QAEngineer(client=client)
     devops = DevOps(memory=memory)
+    human_gate = HumanGate()
     end = End()
 
     builder = WorkflowBuilder(start_executor=product_owner)
 
-    builder.add_edge(product_owner, manager)
+    builder.add_switch_case_edge_group(
+        product_owner,
+        [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Default(target=manager),
+        ],
+    )
 
     builder.add_switch_case_edge_group(
         manager,
@@ -48,6 +117,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     builder.add_switch_case_edge_group(
         developer,
         [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
             Case(
                 condition=lambda res: isinstance(res, DeploymentStatus),
                 target=manager,
@@ -59,11 +129,12 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     builder.add_switch_case_edge_group(
         reviewer,
         [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
             Case(
                 condition=lambda res: isinstance(res, DeploymentStatus),
                 target=manager,
             ),
-            Case(condition=lambda res: res.is_approved is True, target=qa),
+            Case(condition=lambda res: hasattr(res, "is_approved") and res.is_approved is True, target=qa),
             Default(target=developer),
         ],
     )
@@ -71,7 +142,8 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     builder.add_switch_case_edge_group(
         qa,
         [
-            Case(condition=lambda res: res.is_approved is True, target=devops),
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Case(condition=lambda res: hasattr(res, "is_approved") and res.is_approved is True, target=devops),
             Default(target=developer),
         ],
     )
@@ -79,11 +151,28 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     builder.add_switch_case_edge_group(
         devops,
         [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
             Case(
                 condition=lambda res: isinstance(res, DeploymentStatus),
                 target=manager,
             ),
             Default(target=developer),  # ReviewResult(rejected) goes back to developer
+        ],
+    )
+
+    builder.add_switch_case_edge_group(
+        human_gate,
+        [
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "ProductOwner",
+                target=product_owner,
+            ),
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Developer", target=developer
+            ),
+            Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Reviewer", target=reviewer),
+            Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "QA", target=qa),
+            Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "DevOps", target=devops),
         ],
     )
 
@@ -97,6 +186,9 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
                 log.info(f"▶  {event.executor_id}")
             elif event.type == "executor_completed":
                 log.info(f"✓  {event.executor_id} → {type(event.output).__name__}")
+            elif event.type == "request_info":
+                decision = await _terminal_hitl_prompt(event.request_data)
+                await workflow.send_response(event.request_id, decision)
             elif event.type == "error":
                 log.error(f"✗  {event.executor_id}: {event.error}")
 

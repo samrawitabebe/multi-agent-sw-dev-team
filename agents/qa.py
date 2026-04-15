@@ -4,8 +4,7 @@ from agent_framework import Agent, Executor, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatClient
 
 from config import openai_coder_client, repo
-from hitl import request_human_input
-from models import ExecutionResult, ReviewResult, WorkflowState
+from models import ExecutionResult, HitlDecision, HitlOption, HitlRequest, ReviewResult, WorkflowState
 from sandbox import DockerSandbox, SandboxPlanner
 from utils import (
     build_patch_context,
@@ -120,46 +119,69 @@ class QAEngineer(Executor):
 
         if tests_passed and smoke_failed:
             log.warning("QA: tests pass but smoke tests failed — requesting human input.")
-            decision = await request_human_input(
-                agent="QA",
-                reason="Tests passed but smoke tests returned failures — ambiguous result.",
-                context={
-                    "Story": state.current_story.title,
-                    "Smoke output": execution.smoke_output,
-                },
-                options=[
-                    ("Retry", "Send back to Developer to fix failing endpoints"),
-                    ("Approve", "Override — approve despite smoke failures"),
-                    ("Reject", "Reject and send back to Developer"),
-                ],
+            await ctx.send_message(
+                HitlRequest(
+                    return_to="QA",
+                    agent="QA",
+                    reason="Tests passed but smoke tests returned failures — ambiguous result.",
+                    context={
+                        "Story": state.current_story.title,
+                        "Smoke output": execution.smoke_output[:500],
+                    },
+                    options=[
+                        HitlOption(label="Retry", description="Send back to Developer to fix failing endpoints"),
+                        HitlOption(label="Approve", description="Override — approve despite smoke failures"),
+                        HitlOption(label="Reject", description="Reject and send back to Developer"),
+                    ],
+                )
             )
-            state.hitl_decisions.append(decision)
-            set_workflow_state(ctx, state)
-
-            if decision.label == "Approve":
-                log.info("QA: human overrode smoke failures — approving.")
-                await ctx.send_message(
-                    ReviewResult(
-                        is_approved=True,
-                        feedback="Human override approved despite smoke test failures.",
-                    )
-                )
-                return
-            if decision.label == "Reject":
-                await ctx.send_message(
-                    ReviewResult(
-                        is_approved=False,
-                        feedback=f"Rejected at QA gate by human. Smoke: {execution.smoke_output}",
-                    )
-                )
-                return
-            # Retry falls through to LLM verdict
+            return
 
         response = await self.agent.run(
             self._build_prompt(state, execution),
             options={"response_format": ReviewResult, "temperature": 0.1},
         )
 
+        if response.value:
+            result: ReviewResult = response.value
+            log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
+            await ctx.send_message(result)
+        else:
+            log.error("QA: LLM returned no output.")
+            await ctx.send_message(ReviewResult(is_approved=False, feedback="QA failed to produce a verdict."))
+
+    @handler
+    async def handle_hitl_decision(self, decision: HitlDecision, ctx: WorkflowContext[ReviewResult]) -> None:
+        state = get_workflow_state(ctx)
+
+        if decision.label == "Approve":
+            log.info("QA: human overrode smoke failures — approving.")
+            await ctx.send_message(
+                ReviewResult(is_approved=True, feedback="Human override approved despite smoke test failures.")
+            )
+            return
+
+        if decision.label == "Reject":
+            execution = state.execution_result
+            await ctx.send_message(
+                ReviewResult(
+                    is_approved=False,
+                    feedback=f"Rejected at QA gate by human. Smoke: {execution.smoke_output if execution else 'N/A'}",
+                )
+            )
+            return
+
+        # Retry — re-run LLM verdict with existing execution results
+        log.info("QA: retrying LLM verdict after human review.")
+        execution = state.execution_result
+        if not execution:
+            await ctx.send_message(ReviewResult(is_approved=False, feedback="QA: no execution result to retry from."))
+            return
+
+        response = await self.agent.run(
+            self._build_prompt(state, execution),
+            options={"response_format": ReviewResult, "temperature": 0.1},
+        )
         if response.value:
             result: ReviewResult = response.value
             log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
