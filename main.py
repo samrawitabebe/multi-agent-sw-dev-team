@@ -1,6 +1,6 @@
 import asyncio
 
-from agent_framework import Case, Default, WorkflowBuilder
+from agent_framework import Case, Default, FileCheckpointStorage, WorkflowBuilder
 
 from agents.developer import Developer
 from agents.devops import DevOps
@@ -9,7 +9,7 @@ from agents.orchestration import BacklogManager, End
 from agents.product_owner import ProductOwner
 from agents.qa import QAEngineer
 from agents.reviewer import Reviewer
-from config import openai_chat_client, openai_coder_client, setup_observability
+from config import CHECKPOINT_DIR, openai_chat_client, openai_coder_client, setup_observability
 from memory import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlRequest
 from utils import log
@@ -93,7 +93,9 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     human_gate = HumanGate()
     end = End()
 
-    builder = WorkflowBuilder(start_executor=product_owner)
+    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+    checkpoint_storage = FileCheckpointStorage(str(CHECKPOINT_DIR))
+    builder = WorkflowBuilder(start_executor=product_owner, checkpoint_storage=checkpoint_storage)
 
     builder.add_switch_case_edge_group(
         product_owner,

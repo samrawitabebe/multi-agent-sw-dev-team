@@ -31,6 +31,7 @@ if not all([OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL_NAME]):
 
 BASE_DIR = Path(__file__).parent
 STANDARDS_PATH = Path(os.getenv("STANDARDS_PATH", str(BASE_DIR / "standards.md")))
+CHECKPOINT_DIR = Path(os.getenv("CHECKPOINT_DIR", str(BASE_DIR / ".checkpoints")))
 repo = Repository(str(BASE_DIR / "repo"))
 repo.init_repo()
 
