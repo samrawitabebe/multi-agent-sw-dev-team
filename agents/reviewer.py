@@ -22,11 +22,11 @@ class Reviewer(Executor):
             name="ReviewerAgent",
             instructions=get_prompt("reviewer-agent-instructions"),
             client=self.client,
-            tools=memory.agent_tools(),
+            context_providers=memory.context_providers_for("ReviewerAgent"),
         )
 
     @staticmethod
-    def build_user_prompt(story, artifact: CodeIncrement) -> str:
+    def build_user_prompt(story, artifact: CodeIncrement | None) -> str:
         return textwrap.dedent(f"""
             Requirements:
             Title: {story.title}
@@ -35,7 +35,7 @@ class Reviewer(Executor):
             {chr(10).join(f"- {c}" for c in story.acceptance_criteria)}
 
             Code:
-            {build_patch_context(artifact)}
+            {build_patch_context(artifact) if artifact else "(no code changes)"}
             """).strip()
 
     @handler

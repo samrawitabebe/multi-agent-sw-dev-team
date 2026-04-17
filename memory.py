@@ -1,22 +1,16 @@
 """
 ProjectMemory — mem0-backed memory layer for the SDLC multi-agent system.
 
-MCP pattern: agents receive search_project_memory / search_deployment_memory
-as function tools. The LLM decides autonomously when to call them.
-
-Tool calling requires the vLLM server to be started with:
-  --enable-auto-tool-choice --tool-call-parser llama4_pythonic
-
-If the server does not support tool calling, set MEMORY_TOOLS_ENABLED=false
-in .env to disable tool registration.
+Scoping:
+  user_id = sanitised project name  (all agents share the same project memories)
 """
 
 import re
-from typing import Annotated
+from typing import Any
 
-from pydantic import Field
+from agent_framework import AgentSession, ContextProvider, SessionContext
 
-from config import MEM0_API_KEY, MEMORY_TOOLS_ENABLED
+from config import MEM0_API_KEY
 from utils import log
 
 
@@ -25,9 +19,71 @@ def _sanitise(project_name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "_", project_name).lower()[:64]
 
 
+class ProjectMemoryProvider(ContextProvider):
+    """
+    Injects relevant project memories into each agent call before the LLM runs.
+
+    before_run: searches mem0 using the current input as a query and extends
+    the agent's system instructions with matching memories so the agent can
+    reference the established tech stack, file structure, and deployed history.
+
+    after_run: intentionally empty. Memories are stored explicitly via
+    ProjectMemory.store() only after a story is successfully deployed.
+    """
+
+    def __init__(self, source_id: str, mem0_client: Any, user_id: str) -> None:
+        super().__init__(source_id)
+        self._client = mem0_client
+        self._user_id = user_id
+
+    async def before_run(
+        self,
+        *,
+        agent: Any,
+        session: AgentSession,
+        context: SessionContext,
+        state: dict[str, Any],
+    ) -> None:
+        """Search mem0 and inject relevant project memories as instructions."""
+        query = "\n".join(msg.text for msg in context.input_messages if msg and msg.text and msg.text.strip())
+        if not query.strip():
+            return
+
+        try:
+            results = await self._client.search(
+                query=query,
+                filters={"AND": [{"user_id": self._user_id}]},
+                limit=5,
+            )
+            memories = results.get("results", []) if isinstance(results, dict) else results
+            if not memories:
+                return
+            lines = "\n".join(f"- {m['memory']}" for m in memories if m.get("memory"))
+            if lines:
+                context.extend_instructions(
+                    self.source_id,
+                    f"Project context from previously deployed stories:\n{lines}",
+                )
+        except Exception as e:
+            log.warning(f"ProjectMemoryProvider: search failed ({e})")
+
+    async def after_run(
+        self,
+        *,
+        agent: Any,
+        session: AgentSession,
+        context: SessionContext,
+        state: dict[str, Any],
+    ) -> None:
+        """Intentionally empty — storage happens in ProjectMemory.store()."""
+
+
 class ProjectMemory:
     """
     Mem0 memory layer scoped to a single project.
+
+    Use context_providers_for(agent_name) to get the list to pass to Agent.
+    Call store(state) after a story is successfully deployed.
     """
 
     def __init__(self, project_name: str):
@@ -35,24 +91,16 @@ class ProjectMemory:
         self._user_id = _sanitise(project_name)
         self._client = None
         self._enabled = False
-        self.tools_enabled = MEMORY_TOOLS_ENABLED
         self._init()
-
-        if not self.tools_enabled:
-            log.warning(
-                "ProjectMemory: tool calling disabled (MEMORY_TOOLS_ENABLED=false). "
-                "Set --enable-auto-tool-choice --tool-call-parser llama4_pythonic "
-                "on the vLLM server and set MEMORY_TOOLS_ENABLED=true to enable."
-            )
 
     def _init(self) -> None:
         if not MEM0_API_KEY:
             log.warning("ProjectMemory: MEM0_API_KEY not set — memory disabled. Add MEM0_API_KEY to .env to enable.")
             return
         try:
-            from mem0 import MemoryClient
+            from mem0 import AsyncMemoryClient
 
-            self._client = MemoryClient(api_key=MEM0_API_KEY)
+            self._client = AsyncMemoryClient(api_key=MEM0_API_KEY)
             self._enabled = True
             log.info(f"ProjectMemory: enabled for project '{self._user_id}'")
         except ImportError:
@@ -60,89 +108,25 @@ class ProjectMemory:
         except Exception as e:
             log.warning(f"ProjectMemory: failed to initialise ({e})")
 
-    def agent_tools(self) -> list:
-        """Return [search_project_memory] if tools enabled, else []."""
-        return [self.search_project_memory] if self.tools_enabled else []
-
-    def devops_tools(self) -> list:
-        """Return [search_deployment_memory] if tools enabled, else []."""
-        return [self.search_deployment_memory] if self.tools_enabled else []
-
-    def search_project_memory(
-        self,
-        query: Annotated[
-            str,
-            Field(
-                description=(
-                    "Search for relevant context from previously deployed stories. "
-                    "Use this to recall the tech stack, file structure, established "
-                    "patterns, conventions, and what has already been implemented "
-                    "before writing or reviewing code."
-                )
-            ),
-        ],
-    ) -> str:
+    def context_providers_for(self, agent_name: str) -> list:
         """
-        Search project memory for context relevant to the current task.
+        Return a list containing a ProjectMemoryProvider for the given agent.
+        Returns an empty list if memory is disabled so Agent() receives [].
 
-        Returns facts from previously deployed stories such as the tech stack,
-        file structure, coding conventions, and implemented endpoints.
+        Usage:
+            Agent(..., context_providers=memory.context_providers_for("DeveloperAgent"))
         """
         if not self._enabled:
-            return ""
-        try:
-            results = self._client.search(
-                query=query,
-                filters={"AND": [{"user_id": self._user_id}]},
-                limit=5,
+            return []
+        return [
+            ProjectMemoryProvider(
+                source_id=f"project_memory_{agent_name.lower()}",
+                mem0_client=self._client,
+                user_id=self._user_id,
             )
-            memories = results.get("results", [])
-            if not memories:
-                return "(no relevant project memories found)"
-            lines = [f"- {m['memory']}" for m in memories]
-            return "Project context from previous stories:\n" + "\n".join(lines)
-        except Exception as e:
-            log.warning(f"ProjectMemory: search_project_memory failed ({e})")
-            return ""
+        ]
 
-    def search_deployment_memory(
-        self,
-        query: Annotated[
-            str,
-            Field(
-                description=(
-                    "Search for deployment context from previously deployed stories. "
-                    "Use this to recall CI/CD pipeline configuration, GitHub repo details, "
-                    "environment variables, deployment targets, infrastructure decisions, "
-                    "and what services or endpoints are already live."
-                )
-            ),
-        ],
-    ) -> str:
-        """
-        Search project memory for deployment-relevant context.
-
-        Returns facts about previously deployed infrastructure such as
-        CI/CD configuration, environment setup, and deployed endpoints.
-        """
-        if not self._enabled:
-            return ""
-        try:
-            results = self._client.search(
-                query=query,
-                filters={"AND": [{"user_id": self._user_id}]},
-                limit=5,
-            )
-            memories = results.get("results", [])
-            if not memories:
-                return "(no relevant deployment memories found)"
-            lines = [f"- {m['memory']}" for m in memories]
-            return "Deployment context from previous stories:\n" + "\n".join(lines)
-        except Exception as e:
-            log.warning(f"ProjectMemory: search_deployment_memory failed ({e})")
-            return ""
-
-    def store(self, state) -> None:
+    async def store(self, state) -> None:
         """Extract and store project knowledge from a deployed story."""
         if not self._enabled or not state.current_story:
             return
@@ -194,7 +178,7 @@ class ProjectMemory:
         ]
 
         try:
-            self._client.add(
+            await self._client.add(
                 messages,
                 user_id=self._user_id,
                 metadata={
@@ -206,12 +190,12 @@ class ProjectMemory:
         except Exception as e:
             log.warning(f"ProjectMemory: store failed ({e})")
 
-    def reset(self) -> None:
-        """Delete all memories for this project. Call between workflow runs."""
+    async def reset(self) -> None:
+        """Delete all memories for this project. Call before a fresh workflow run."""
         if not self._enabled:
             return
         try:
-            self._client.delete_all(user_id=self._user_id)
+            await self._client.delete_all(user_id=self._user_id)
             log.info(f"ProjectMemory: cleared memories for '{self._user_id}'")
         except Exception as e:
             log.warning(f"ProjectMemory: reset failed ({e})")

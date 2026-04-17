@@ -10,7 +10,6 @@ class DevOps(Executor):
     def __init__(self, memory: ProjectMemory, id: str | None = None):
         super().__init__(id=id or "DevOps")
         self._memory = memory
-        self._deployment_memory_tool = memory.devops_tools()
 
     @handler
     async def deploy_locally(

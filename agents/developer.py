@@ -43,14 +43,12 @@ class Developer(Executor):
             name="DeveloperAgent",
             instructions=get_prompt("developer-agent-instructions"),
             client=self.client,
-            tools=[memory.search_project_memory],
+            context_providers=memory.context_providers_for("DeveloperAgent"),
         )
 
     @staticmethod
     def _build_user_prompt(state: WorkflowState, message: UserStory | ReviewResult) -> str:
         story = state.current_story
-        if not story:
-            raise ValueError("Developer: missing current story in state.")
 
         guidance_section = f"\nHuman Guidance:\n{state.human_guidance}\n" if state.human_guidance else ""
 
@@ -198,6 +196,9 @@ class Developer(Executor):
           - Abort    → emit DeploymentStatus(ABORTED) → End
         """
         state = get_workflow_state(ctx)
+        if not state.current_story:
+            log.error("Developer: received HITL decision but no current story in state.")
+            return
 
         if decision.label == "Skip":
             log.info("Developer: story skipped by human.")

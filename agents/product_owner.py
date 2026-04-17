@@ -32,7 +32,7 @@ class ProductOwner(Executor):
                 },
             ),
             client=self.client,
-            tools=memory.agent_tools(),
+            context_providers=memory.context_providers_for("ProductOwnerAgent"),
         )
 
     @handler
@@ -105,4 +105,5 @@ class ProductOwner(Executor):
                 backlog = Backlog(**response.value) if isinstance(response.value, dict) else response.value
                 log.info(f"Regenerated backlog: {len(backlog.stories)} stories.")
 
-        await ctx.send_message(backlog)
+        if backlog:
+            await ctx.send_message(backlog)

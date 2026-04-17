@@ -38,43 +38,55 @@ def check_connectivity():
     return models
 
 
-def memory_client_test():
+async def memory_client_test():
     from memory import ProjectMemory
 
     log.info("Testing ProjectMemory client...")
     memory = ProjectMemory(project_name="todo-api-fastapi")
-    if memory._enabled and memory._client:
-        log.info("ProjectMemory initialized successfully!")
-        log.info("--- Testing search ---")
-        test = memory.search_project_memory("tech stack and file structure")
-        if test and "no relevant" not in test:
-            log.info(f"Memory recall test:\n{test}")
+    if not (memory._enabled and memory._client):
+        log.warning("ProjectMemory is not enabled. Check configuration and dependencies.")
+        return
+
+    log.info("ProjectMemory initialized successfully!")
+
+    async def _search(query: str) -> list[dict]:
+        results = await memory._client.search(
+            query=query,
+            filters={"AND": [{"user_id": memory._user_id}]},
+            limit=5,
+        )
+        return results.get("results", []) if isinstance(results, dict) else results
+
+    log.info("--- Testing search ---")
+    try:
+        memories = await _search("tech stack and file structure")
+        if memories:
+            log.info(f"Memory recall test: {len(memories)} memories found")
+            for m in memories:
+                log.info(f"  - {m.get('memory', '')}")
         else:
             log.info("Memory recall test: no memories yet for this project")
+    except Exception as e:
+        log.error(f"Search test failed: {e}")
 
-        log.info("--- Testing store (write) ---")
-        try:
-            memory._client.add(
-                [
-                    {
-                        "role": "user",
-                        "content": "Test: project uses FastAPI on port 8000",
-                    }
-                ],
-                user_id=memory._user_id,
-                metadata={"story": "test", "revision_count": 0},
-            )
-            log.info("Store test: memory written successfully")
+    log.info("--- Testing store (write) ---")
+    try:
+        await memory._client.add(
+            [{"role": "user", "content": "Test: project uses FastAPI on port 8000"}],
+            user_id=memory._user_id,
+            metadata={"story": "test", "revision_count": 0},
+        )
+        log.info("Store test: memory written successfully")
 
-            result = memory.search_project_memory("FastAPI port")
-            if result and "no relevant" not in result:
-                log.info(f"Round-trip test passed:\n{result}")
-            else:
-                log.warning("Round-trip test: written memory not found — may take a moment to index")
-        except Exception as e:
-            log.error(f"Store test failed: {e}")
-    else:
-        log.warning("ProjectMemory is not enabled. Check configuration and dependencies.")
+        memories = await _search("FastAPI port")
+        if memories:
+            log.info(f"Round-trip test passed: {len(memories)} memories found")
+            for m in memories:
+                log.info(f"  - {m.get('memory', '')}")
+        else:
+            log.warning("Round-trip test: written memory not found — may take a moment to index")
+    except Exception as e:
+        log.error(f"Store test failed: {e}")
 
 
 async def debug_developer_isolation():
@@ -138,10 +150,14 @@ async def debug_developer_isolation():
         log.error(f"Exception: {e}")
 
 
-if __name__ == "__main__":
-    models = check_connectivity()
-    memory_client_test()
+async def _main():
+    await memory_client_test()
     if models:
-        asyncio.run(debug_developer_isolation())
+        await debug_developer_isolation()
     else:
         log.error("Skipping developer test — no models reachable.")
+
+
+if __name__ == "__main__":
+    models = check_connectivity()
+    asyncio.run(_main())
