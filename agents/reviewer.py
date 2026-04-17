@@ -52,7 +52,10 @@ class Reviewer(Executor):
 
         response = await self.agent.run(
             self.build_user_prompt(state.current_story, state.artifact),
-            options={"response_format": ReviewResult, "temperature": 0.1},
+            options={
+                "response_format": {"type": "json_schema", "schema": ReviewResult.model_json_schema()},
+                "temperature": 0.1,
+            },
         )
 
         if not response.value:
@@ -60,7 +63,7 @@ class Reviewer(Executor):
             await ctx.send_message(ReviewResult(is_approved=False, feedback="Reviewer failed to evaluate code."))
             return
 
-        result: ReviewResult = response.value
+        result: ReviewResult = ReviewResult(**response.value) if isinstance(response.value, dict) else response.value
         log.info(f"Reviewer approved: {result.is_approved}")
 
         if not result.is_approved and state.revision_count >= 2:

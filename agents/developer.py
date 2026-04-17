@@ -104,7 +104,7 @@ class Developer(Executor):
                 self.agent.run(
                     prompt,
                     session=None,
-                    options={"response_format": CodeIncrement},
+                    options={"response_format": {"type": "json_schema", "schema": CodeIncrement.model_json_schema()}},
                 ),
                 timeout=150.0,
             )
@@ -115,7 +115,7 @@ class Developer(Executor):
         if not response.value:
             raise ValueError("Developer: LLM returned no valid CodeIncrement.")
 
-        return response.value
+        return CodeIncrement(**response.value) if isinstance(response.value, dict) else response.value
 
     @handler
     async def develop(

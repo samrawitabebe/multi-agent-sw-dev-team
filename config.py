@@ -38,11 +38,11 @@ repo.init_repo()
 
 def openai_chat_client() -> OpenAIChatClient:
     """Returns the configured OpenAI client."""
-    return OpenAIChatClient(model_id=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    return OpenAIChatClient(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
 
 def openai_coder_client() -> OpenAIChatClient:
-    return OpenAIChatClient(model_id="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    return OpenAIChatClient(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
 
 langfuse_client = get_client()

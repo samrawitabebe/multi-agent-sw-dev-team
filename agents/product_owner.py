@@ -39,12 +39,18 @@ class ProductOwner(Executor):
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog | HitlRequest]) -> None:
         log.info(f"Decomposing project goal: {goal}")
 
-        response = await self.agent.run(goal, options={"response_format": Backlog, "temperature": 0.1})
+        response = await self.agent.run(
+            goal,
+            options={
+                "response_format": {"type": "json_schema", "schema": Backlog.model_json_schema()},
+                "temperature": 0.1,
+            },
+        )
 
         if not response.value:
             raise ValueError("Failed to generate a valid project backlog.")
 
-        backlog: Backlog = response.value
+        backlog: Backlog = Backlog(**response.value) if isinstance(response.value, dict) else response.value
         log.info(f"Created backlog with {len(backlog.stories)} stories.")
 
         if len(backlog.stories) < _MIN_STORIES:
@@ -90,10 +96,13 @@ class ProductOwner(Executor):
             original_goal = backlog.stories[0].description if backlog and backlog.stories else ""
             response = await self.agent.run(
                 f"IMPORTANT: produce at least {_MIN_STORIES} stories.\n\nOriginal goal: {original_goal}",
-                options={"response_format": Backlog, "temperature": 0.3},
+                options={
+                    "response_format": {"type": "json_schema", "schema": Backlog.model_json_schema()},
+                    "temperature": 0.3,
+                },
             )
             if response.value:
-                backlog = response.value
+                backlog = Backlog(**response.value) if isinstance(response.value, dict) else response.value
                 log.info(f"Regenerated backlog: {len(backlog.stories)} stories.")
 
         await ctx.send_message(backlog)

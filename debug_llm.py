@@ -79,7 +79,7 @@ def memory_client_test():
 
 async def debug_developer_isolation():
     log.info("Developer Isolation Test")
-    client = OpenAIChatClient(model_id="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    client = OpenAIChatClient(model="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
     memory = ProjectMemory(project_name="debug-project")
     dev = Developer(client=client, memory=memory)
 
@@ -110,14 +110,19 @@ async def debug_developer_isolation():
 
     try:
         response = await asyncio.wait_for(
-            dev.agent.run(prompt, options={"response_format": CodeIncrement}),
+            dev.agent.run(
+                prompt,
+                options={"response_format": {"type": "json_schema", "schema": CodeIncrement.model_json_schema()}},
+            ),
             timeout=60.0,
         )
         elapsed = asyncio.get_event_loop().time() - start
         log.info(f"[3/3] Response received in {elapsed:.2f}s")
 
         if response.value:
-            artifact: CodeIncrement = response.value
+            artifact: CodeIncrement = (
+                CodeIncrement(**response.value) if isinstance(response.value, dict) else response.value
+            )
             log.info("SUCCESS: valid CodeIncrement received")
             log.info(
                 f"  +{len(artifact.patch.added)} added, ~{len(artifact.patch.modified)} modified, -{len(artifact.patch.deleted)} deleted"

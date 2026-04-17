@@ -343,12 +343,14 @@ class SandboxPlanner:
                 response = await asyncio.wait_for(
                     self._agent.run(
                         f"Produce an ExecutionPlan for this code:\n\n{format_codebase(tree)}",
-                        options={"response_format": ExecutionPlan},
+                        options={
+                            "response_format": {"type": "json_schema", "schema": ExecutionPlan.model_json_schema()}
+                        },
                     ),
                     timeout=TIMEOUT_PLAN,
                 )
                 if response.value:
-                    final_plan = response.value
+                    final_plan = ExecutionPlan(**response.value) if isinstance(response.value, dict) else response.value
                     log.info("SandboxPlanner: using LLM override plan.")
             except Exception as e:
                 log.warning(f"SandboxPlanner LLM call failed ({e}), using profile plan.")

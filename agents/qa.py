@@ -139,11 +139,16 @@ class QAEngineer(Executor):
 
         response = await self.agent.run(
             self._build_prompt(state, execution),
-            options={"response_format": ReviewResult, "temperature": 0.1},
+            options={
+                "response_format": {"type": "json_schema", "schema": ReviewResult.model_json_schema()},
+                "temperature": 0.1,
+            },
         )
 
         if response.value:
-            result: ReviewResult = response.value
+            result: ReviewResult = (
+                ReviewResult(**response.value) if isinstance(response.value, dict) else response.value
+            )
             log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
             await ctx.send_message(result)
         else:
@@ -180,10 +185,15 @@ class QAEngineer(Executor):
 
         response = await self.agent.run(
             self._build_prompt(state, execution),
-            options={"response_format": ReviewResult, "temperature": 0.1},
+            options={
+                "response_format": {"type": "json_schema", "schema": ReviewResult.model_json_schema()},
+                "temperature": 0.1,
+            },
         )
         if response.value:
-            result: ReviewResult = response.value
+            result: ReviewResult = (
+                ReviewResult(**response.value) if isinstance(response.value, dict) else response.value
+            )
             log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
             await ctx.send_message(result)
         else:
