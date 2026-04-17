@@ -19,7 +19,7 @@ class BacklogManager(Executor):
 
         # Initialize backlog if starting
         if isinstance(incoming, Backlog):
-            log.info(f"Project '{incoming.project_name}' received. {len(incoming.stories)} stories found.")
+            log.info(f"Backlog received: {len(incoming.stories)} stories.")
             state.pending_stories = incoming.stories
 
         # Reset per-story state on every DeploymentStatus (success or skipped)

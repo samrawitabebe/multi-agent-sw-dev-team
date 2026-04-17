@@ -45,7 +45,7 @@ class ProductOwner(Executor):
             raise ValueError("Failed to generate a valid project backlog.")
 
         backlog: Backlog = response.value
-        log.info(f"Created backlog for '{backlog.project_name}' with {len(backlog.stories)} stories.")
+        log.info(f"Created backlog with {len(backlog.stories)} stories.")
 
         if len(backlog.stories) < _MIN_STORIES:
             log.warning(
@@ -61,7 +61,6 @@ class ProductOwner(Executor):
                     agent="ProductOwner",
                     reason=f"Only {len(backlog.stories)} stories generated — the goal may be too vague or too narrow.",
                     context={
-                        "Project": backlog.project_name,
                         "Stories": f"{len(backlog.stories)} stories\n{story_list}",
                         "Goal": goal,
                     },

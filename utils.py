@@ -128,12 +128,16 @@ PROJECT CONSTITUTION
 {{project_constitution}}
 ====================
 
+## INVALID stories — NEVER generate these
+Stories describe DELIVERABLE SOFTWARE FEATURES a user interacts with.
+The following are process steps, not features — they must NEVER appear as stories:
+- Anything about searching memory, recalling context, or calling internal tools
+- Setup steps like "Initialize project" or "Configure environment"
+- Any story whose primary action is a tool call you already made in Step 1
+
 ## Backlog format
-- project_name: a short kebab-case slug derived ONLY from the PROJECT GOAL.
-  Example: goal "Create a simple Todo API with FastAPI" → project_name "todo-api-fastapi".
-  NEVER use tool names, function names, or memory result strings as the project_name.
 - stories: list of user stories, each with:
-  - title: short imperative phrase (e.g. "Add Create Todo endpoint")
+  - title: short imperative phrase describing a USER-VISIBLE feature (e.g. "Add Create Todo endpoint")
   - description: what the story does and why, from the user's perspective
   - acceptance_criteria: a list of SPECIFIC, TESTABLE conditions.
     Each criterion must reference the exact framework, file, or behaviour required.

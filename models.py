@@ -8,7 +8,6 @@ class UserStory(BaseModel):
 
 
 class Backlog(BaseModel):
-    project_name: str
     stories: list[UserStory]
 
 

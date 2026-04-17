@@ -208,7 +208,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
 
 
 if __name__ == "__main__":
-    REQUIREMENT = "Create a simple Todo API with FastAPI"
-    PROJECT_NAME = "todo-api-fastapi"
+    REQUIREMENT = input("What do you want to build? ").strip()
+    PROJECT_NAME = input("Project name (use the same name to continue an existing project): ").strip()
 
     asyncio.run(run_sdlc_workflow(requirement=REQUIREMENT, project_name=PROJECT_NAME))
