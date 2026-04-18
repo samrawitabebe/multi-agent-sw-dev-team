@@ -94,25 +94,24 @@ class Reviewer(Executor):
     async def handle_hitl_decision(
         self, decision: HitlDecision, ctx: WorkflowContext[ReviewResult | DeploymentStatus]
     ) -> None:
-        state = get_workflow_state(ctx)
-
         if decision.label == "Override":
             log.info("Reviewer: human overrode rejection — passing to QA.")
             await ctx.send_message(ReviewResult(is_approved=True, feedback="Human override."))
             return
 
         if decision.label == "Skip":
+            state = get_workflow_state(ctx)
+            story_title = state.current_story.title if state.current_story else "(unknown)"
             await ctx.send_message(
                 DeploymentStatus(
                     environment="local",
                     status="SKIPPED",
-                    details=f"Story '{state.current_story.title}' skipped by human at review gate.",
+                    details=f"Story '{story_title}' skipped by human at review gate.",
                 )
             )
             return
 
         if decision.label == "Abort":
-            log.warning("Reviewer: workflow aborted by human at review gate.")
             await ctx.send_message(
                 DeploymentStatus(
                     environment="local",

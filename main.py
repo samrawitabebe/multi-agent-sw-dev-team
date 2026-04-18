@@ -11,7 +11,7 @@ from agents.qa import QAEngineer
 from agents.reviewer import Reviewer
 from config import CHECKPOINT_DIR, openai_chat_client, openai_coder_client
 from memory import ProjectMemory
-from models import DeploymentStatus, HitlDecision, HitlRequest
+from models import DeploymentStatus, HitlDecision, HitlRequest, ReviewResult
 from tracing import setup_observability, workflow_run_span
 from utils import log
 
@@ -137,7 +137,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
                 condition=lambda res: isinstance(res, DeploymentStatus),
                 target=manager,
             ),
-            Case(condition=lambda res: hasattr(res, "is_approved") and res.is_approved is True, target=qa),
+            Case(condition=lambda res: isinstance(res, ReviewResult) and res.is_approved, target=qa),
             Default(target=developer),
         ],
     )
@@ -150,7 +150,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
                 condition=lambda res: isinstance(res, DeploymentStatus),
                 target=manager,
             ),
-            Case(condition=lambda res: hasattr(res, "is_approved") and res.is_approved is True, target=devops),
+            Case(condition=lambda res: isinstance(res, ReviewResult) and res.is_approved, target=devops),
             Default(target=developer),
         ],
     )

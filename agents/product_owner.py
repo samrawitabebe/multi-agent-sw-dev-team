@@ -9,19 +9,12 @@ from utils import get_prompt, get_workflow_state, log, set_workflow_state
 _MIN_STORIES = 5
 
 
-def _load_standards() -> str:
-    if STANDARDS_PATH.exists():
-        return STANDARDS_PATH.read_text(encoding="utf-8").strip()
-    log.warning("ProductOwner: standards.md not found — proceeding without project constitution.")
-    return ""
-
-
 class ProductOwner(Executor):
     def __init__(self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None):
         super().__init__(id=id or "ProductOwner")
         self.client = client
         self.memory = memory
-        self._standards = _load_standards()
+        self._standards = self._load_standards()
         self.agent = Agent(
             name="ProductOwnerAgent",
             instructions=get_prompt(
@@ -34,6 +27,13 @@ class ProductOwner(Executor):
             client=self.client,
             context_providers=memory.context_providers_for("ProductOwnerAgent"),
         )
+
+    @staticmethod
+    def _load_standards() -> str:
+        if STANDARDS_PATH.exists():
+            return STANDARDS_PATH.read_text(encoding="utf-8").strip()
+        log.warning("ProductOwner: standards.md not found — proceeding without project constitution.")
+        return ""
 
     @handler
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog | HitlRequest | DeploymentStatus]) -> None:
@@ -55,7 +55,6 @@ class ProductOwner(Executor):
         set_workflow_state(ctx, state)
 
         if decision.label == "Abort":
-            log.warning("ProductOwner: workflow aborted by human at backlog generation.")
             await ctx.send_message(
                 DeploymentStatus(
                     environment="local",

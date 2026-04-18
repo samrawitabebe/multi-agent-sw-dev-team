@@ -20,7 +20,7 @@ class DevOps(Executor):
         state = get_workflow_state(ctx)
         artifact = state.artifact
 
-        if not artifact or not artifact.patch:
+        if not artifact:
             log.error("DevOps: no artifact found in state. Aborting.")
             await ctx.send_message(
                 DeploymentStatus(
@@ -107,7 +107,7 @@ class DevOps(Executor):
         repo.write_tree(working_tree, repo.working)
         repo.overwrite_main(repo.read_working_tree())
 
-        self._memory.store(state)
+        await self._memory.store(state)
 
         await ctx.send_message(
             DeploymentStatus(environment="local", status="success", details="Merged code to main branch.")

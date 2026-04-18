@@ -14,7 +14,6 @@ class BacklogManager(Executor):
         incoming: Backlog | DeploymentStatus,
         ctx: WorkflowContext[UserStory | DeploymentStatus],
     ) -> None:
-
         state = get_workflow_state(ctx)
 
         # Initialize backlog if starting
@@ -27,7 +26,6 @@ class BacklogManager(Executor):
             if incoming.status == "SKIPPED":
                 log.warning(f"Story skipped: {incoming.details}")
             elif incoming.status == "ABORTED":
-                log.warning(f"Workflow aborted: {incoming.details}")
                 await ctx.send_message(incoming)
                 return
             state.revision_count = 0

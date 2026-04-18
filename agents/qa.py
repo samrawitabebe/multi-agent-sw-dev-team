@@ -78,6 +78,23 @@ class QAEngineer(Executor):
             coverage beyond what the acceptance criteria require.
             """).strip()
 
+    async def _run_verdict(self, state: WorkflowState, execution: ExecutionResult) -> ReviewResult:
+        """Ask the LLM for a QA verdict given the code snapshot + execution results."""
+        response = await self.agent.run(
+            self._build_prompt(state, execution),
+            options={
+                "response_format": {"type": "json_schema", "schema": ReviewResult.model_json_schema()},
+                "temperature": 0.1,
+            },
+        )
+        if not response.value:
+            log.error("QA: LLM returned no output.")
+            return ReviewResult(is_approved=False, feedback="QA failed to produce a verdict.")
+
+        result = ReviewResult(**response.value) if isinstance(response.value, dict) else response.value
+        log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
+        return result
+
     @handler
     async def verify_tests(self, review: ReviewResult, ctx: WorkflowContext[ReviewResult | HitlRequest]) -> None:
         log.info("QA evaluating test coverage and readiness...")
@@ -138,23 +155,7 @@ class QAEngineer(Executor):
             )
             return
 
-        response = await self.agent.run(
-            self._build_prompt(state, execution),
-            options={
-                "response_format": {"type": "json_schema", "schema": ReviewResult.model_json_schema()},
-                "temperature": 0.1,
-            },
-        )
-
-        if response.value:
-            result: ReviewResult = (
-                ReviewResult(**response.value) if isinstance(response.value, dict) else response.value
-            )
-            log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
-            await ctx.send_message(result)
-        else:
-            log.error("QA: LLM returned no output.")
-            await ctx.send_message(ReviewResult(is_approved=False, feedback="QA failed to produce a verdict."))
+        await ctx.send_message(await self._run_verdict(state, execution))
 
     @handler
     async def handle_hitl_decision(
@@ -180,7 +181,6 @@ class QAEngineer(Executor):
             return
 
         if decision.label == "Abort":
-            log.warning("QA: workflow aborted by human at QA gate.")
             await ctx.send_message(
                 DeploymentStatus(
                     environment="local",
@@ -190,26 +190,12 @@ class QAEngineer(Executor):
             )
             return
 
-        # Retry — re-run LLM verdict with existing execution results
-        log.info("QA: retrying LLM verdict after human review.")
+        # Retry — bounce back to Developer to fix the failing endpoints
         execution = state.execution_result
-        if not execution:
-            await ctx.send_message(ReviewResult(is_approved=False, feedback="QA: no execution result to retry from."))
-            return
-
-        response = await self.agent.run(
-            self._build_prompt(state, execution),
-            options={
-                "response_format": {"type": "json_schema", "schema": ReviewResult.model_json_schema()},
-                "temperature": 0.1,
-            },
-        )
-        if response.value:
-            result: ReviewResult = (
-                ReviewResult(**response.value) if isinstance(response.value, dict) else response.value
+        smoke_tail = execution.smoke_output[-500:] if execution else "(no execution output)"
+        await ctx.send_message(
+            ReviewResult(
+                is_approved=False,
+                feedback=f"QA retry requested: smoke tests failed. Fix the failing endpoints.\n{smoke_tail}",
             )
-            log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
-            await ctx.send_message(result)
-        else:
-            log.error("QA: LLM returned no output.")
-            await ctx.send_message(ReviewResult(is_approved=False, feedback="QA failed to produce a verdict."))
+        )

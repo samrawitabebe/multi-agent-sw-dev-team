@@ -215,13 +215,12 @@ class Developer(Executor):
             return
 
         if decision.label == "Abort":
-            log.info("Developer: workflow aborted by human.")
             set_workflow_state(ctx, state)
             await ctx.send_message(
                 DeploymentStatus(
                     environment="local",
                     status="ABORTED",
-                    details="Workflow aborted by human.",
+                    details="Workflow aborted by human at developer gate.",
                 )
             )
             return
