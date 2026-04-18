@@ -3,7 +3,7 @@ from agent_framework.openai import OpenAIChatClient
 
 from config import STANDARDS_PATH
 from memory import ProjectMemory
-from models import Backlog, HitlDecision, HitlOption, HitlRequest
+from models import Backlog, DeploymentStatus, HitlDecision, HitlOption, HitlRequest
 from utils import get_prompt, get_workflow_state, log, set_workflow_state
 
 _MIN_STORIES = 5
@@ -36,74 +36,86 @@ class ProductOwner(Executor):
         )
 
     @handler
-    async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog | HitlRequest]) -> None:
+    async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog | HitlRequest | DeploymentStatus]) -> None:
         log.info(f"Decomposing project goal: {goal}")
 
-        response = await self.agent.run(
-            goal,
-            options={
-                "response_format": {"type": "json_schema", "schema": Backlog.model_json_schema()},
-                "temperature": 0.1,
-            },
-        )
-
-        if not response.value:
-            raise ValueError("Failed to generate a valid project backlog.")
-
-        backlog: Backlog = Backlog(**response.value) if isinstance(response.value, dict) else response.value
+        backlog = await self._generate_backlog(goal)
         log.info(f"Created backlog with {len(backlog.stories)} stories.")
 
-        if len(backlog.stories) < _MIN_STORIES:
-            log.warning(
-                f"ProductOwner: only {len(backlog.stories)} stories generated (minimum expected: {_MIN_STORIES})."
-            )
-            story_list = "\n".join(f"  {i + 1}. {s.title}" for i, s in enumerate(backlog.stories))
-            state = get_workflow_state(ctx)
-            state.pending_backlog = backlog
-            set_workflow_state(ctx, state)
-            await ctx.send_message(
-                HitlRequest(
-                    return_to="ProductOwner",
-                    agent="ProductOwner",
-                    reason=f"Only {len(backlog.stories)} stories generated — the goal may be too vague or too narrow.",
-                    context={
-                        "Stories": f"{len(backlog.stories)} stories\n{story_list}",
-                        "Goal": goal,
-                    },
-                    options=[
-                        HitlOption(label="Proceed", description="Accept the backlog as-is and continue"),
-                        HitlOption(label="Regenerate", description="Discard and regenerate the backlog"),
-                        HitlOption(label="Abort", description="Stop the workflow"),
-                    ],
-                )
-            )
-            return
-
-        await ctx.send_message(backlog)
+        await self._emit_or_gate(backlog, goal, ctx)
 
     @handler
-    async def handle_hitl_decision(self, decision: HitlDecision, ctx: WorkflowContext[Backlog]) -> None:
+    async def handle_hitl_decision(
+        self, decision: HitlDecision, ctx: WorkflowContext[Backlog | HitlRequest | DeploymentStatus]
+    ) -> None:
         state = get_workflow_state(ctx)
         backlog = state.pending_backlog
+        goal = state.pending_goal or ""
         state.pending_backlog = None
         set_workflow_state(ctx, state)
 
         if decision.label == "Abort":
-            raise RuntimeError("Workflow aborted by human at backlog generation.")
+            log.warning("ProductOwner: workflow aborted by human at backlog generation.")
+            await ctx.send_message(
+                DeploymentStatus(
+                    environment="local",
+                    status="ABORTED",
+                    details="Workflow aborted by human at backlog generation.",
+                )
+            )
+            return
 
         if decision.label == "Regenerate":
             log.info("ProductOwner: regenerating backlog on human request.")
-            original_goal = backlog.stories[0].description if backlog and backlog.stories else ""
-            response = await self.agent.run(
-                f"IMPORTANT: produce at least {_MIN_STORIES} stories.\n\nOriginal goal: {original_goal}",
-                options={
-                    "response_format": {"type": "json_schema", "schema": Backlog.model_json_schema()},
-                    "temperature": 0.3,
-                },
+            backlog = await self._generate_backlog(
+                f"IMPORTANT: produce at least {_MIN_STORIES} stories.\n\nOriginal goal: {goal}",
+                temperature=0.3,
             )
-            if response.value:
-                backlog = Backlog(**response.value) if isinstance(response.value, dict) else response.value
-                log.info(f"Regenerated backlog: {len(backlog.stories)} stories.")
+            log.info(f"Regenerated backlog: {len(backlog.stories)} stories.")
+            await self._emit_or_gate(backlog, goal, ctx)
+            return
 
         if backlog:
             await ctx.send_message(backlog)
+
+    async def _generate_backlog(self, prompt: str, temperature: float = 0.1) -> Backlog:
+        response = await self.agent.run(
+            prompt,
+            options={
+                "response_format": {"type": "json_schema", "schema": Backlog.model_json_schema()},
+                "temperature": temperature,
+            },
+        )
+        if not response.value:
+            raise ValueError("Failed to generate a valid project backlog.")
+        return Backlog(**response.value) if isinstance(response.value, dict) else response.value
+
+    async def _emit_or_gate(
+        self, backlog: Backlog, goal: str, ctx: WorkflowContext[Backlog | HitlRequest | DeploymentStatus]
+    ) -> None:
+        if len(backlog.stories) >= _MIN_STORIES:
+            await ctx.send_message(backlog)
+            return
+
+        log.warning(f"ProductOwner: only {len(backlog.stories)} stories generated (minimum expected: {_MIN_STORIES}).")
+        story_list = "\n".join(f"  {i + 1}. {s.title}" for i, s in enumerate(backlog.stories))
+        state = get_workflow_state(ctx)
+        state.pending_backlog = backlog
+        state.pending_goal = goal
+        set_workflow_state(ctx, state)
+        await ctx.send_message(
+            HitlRequest(
+                return_to="ProductOwner",
+                agent="ProductOwner",
+                reason=f"Only {len(backlog.stories)} stories generated — the goal may be too vague or too narrow.",
+                context={
+                    "Stories": f"{len(backlog.stories)} stories\n{story_list}",
+                    "Goal": goal,
+                },
+                options=[
+                    HitlOption(label="Proceed", description="Accept the backlog as-is and continue"),
+                    HitlOption(label="Regenerate", description="Discard and regenerate the backlog"),
+                    HitlOption(label="Abort", description="Stop the workflow"),
+                ],
+            )
+        )

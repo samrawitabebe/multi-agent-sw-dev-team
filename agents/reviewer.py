@@ -82,6 +82,7 @@ class Reviewer(Executor):
                         HitlOption(label="Trust reviewer", description="Keep the rejection — send back to Developer"),
                         HitlOption(label="Override", description="Override rejection — pass this to QA"),
                         HitlOption(label="Skip", description="Skip this story"),
+                        HitlOption(label="Abort", description="Stop the workflow"),
                     ],
                 )
             )
@@ -106,6 +107,17 @@ class Reviewer(Executor):
                     environment="local",
                     status="SKIPPED",
                     details=f"Story '{state.current_story.title}' skipped by human at review gate.",
+                )
+            )
+            return
+
+        if decision.label == "Abort":
+            log.warning("Reviewer: workflow aborted by human at review gate.")
+            await ctx.send_message(
+                DeploymentStatus(
+                    environment="local",
+                    status="ABORTED",
+                    details="Workflow aborted by human at review gate.",
                 )
             )
             return

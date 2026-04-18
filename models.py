@@ -77,6 +77,7 @@ class WorkflowState(BaseModel):
     current_story: UserStory | None = None
     pending_stories: list[UserStory] = Field(default_factory=list)
     pending_backlog: Backlog | None = None
+    pending_goal: str | None = None
     artifact: CodeIncrement | None = None
     execution_result: ExecutionResult | None = None
     revision_count: int = 0

@@ -27,7 +27,8 @@ class BacklogManager(Executor):
             if incoming.status == "SKIPPED":
                 log.warning(f"Story skipped: {incoming.details}")
             elif incoming.status == "ABORTED":
-                log.error("Workflow aborted by human.")
+                log.warning(f"Workflow aborted: {incoming.details}")
+                await ctx.send_message(incoming)
                 return
             state.revision_count = 0
             state.artifact = None
@@ -62,4 +63,7 @@ class End(Executor):
 
     @handler
     async def finalize(self, data: DeploymentStatus | HitlDecision, ctx: WorkflowContext) -> None:
+        if isinstance(data, DeploymentStatus) and data.status == "ABORTED":
+            log.warning(f"Workflow ended: ABORTED — {data.details}")
+            return
         log.info("Project completed successfully!")

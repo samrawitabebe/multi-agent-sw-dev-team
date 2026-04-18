@@ -4,7 +4,7 @@ from agent_framework import Agent, Executor, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatClient
 
 from config import openai_coder_client, repo
-from models import ExecutionResult, HitlDecision, HitlOption, HitlRequest, ReviewResult, WorkflowState
+from models import DeploymentStatus, ExecutionResult, HitlDecision, HitlOption, HitlRequest, ReviewResult, WorkflowState
 from sandbox import DockerSandbox, SandboxPlanner
 from utils import (
     build_patch_context,
@@ -132,6 +132,7 @@ class QAEngineer(Executor):
                         HitlOption(label="Retry", description="Send back to Developer to fix failing endpoints"),
                         HitlOption(label="Approve", description="Override — approve despite smoke failures"),
                         HitlOption(label="Reject", description="Reject and send back to Developer"),
+                        HitlOption(label="Abort", description="Stop the workflow"),
                     ],
                 )
             )
@@ -156,7 +157,9 @@ class QAEngineer(Executor):
             await ctx.send_message(ReviewResult(is_approved=False, feedback="QA failed to produce a verdict."))
 
     @handler
-    async def handle_hitl_decision(self, decision: HitlDecision, ctx: WorkflowContext[ReviewResult]) -> None:
+    async def handle_hitl_decision(
+        self, decision: HitlDecision, ctx: WorkflowContext[ReviewResult | DeploymentStatus]
+    ) -> None:
         state = get_workflow_state(ctx)
 
         if decision.label == "Approve":
@@ -172,6 +175,17 @@ class QAEngineer(Executor):
                 ReviewResult(
                     is_approved=False,
                     feedback=f"Rejected at QA gate by human. Smoke: {execution.smoke_output if execution else 'N/A'}",
+                )
+            )
+            return
+
+        if decision.label == "Abort":
+            log.warning("QA: workflow aborted by human at QA gate.")
+            await ctx.send_message(
+                DeploymentStatus(
+                    environment="local",
+                    status="ABORTED",
+                    details="Workflow aborted by human at QA gate.",
                 )
             )
             return

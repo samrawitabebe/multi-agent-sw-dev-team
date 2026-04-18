@@ -146,6 +146,10 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
         qa,
         [
             Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Case(
+                condition=lambda res: isinstance(res, DeploymentStatus),
+                target=manager,
+            ),
             Case(condition=lambda res: hasattr(res, "is_approved") and res.is_approved is True, target=devops),
             Default(target=developer),
         ],
