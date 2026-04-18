@@ -9,9 +9,10 @@ from agents.orchestration import BacklogManager, End
 from agents.product_owner import ProductOwner
 from agents.qa import QAEngineer
 from agents.reviewer import Reviewer
-from config import CHECKPOINT_DIR, openai_chat_client, openai_coder_client, setup_observability
+from config import CHECKPOINT_DIR, openai_chat_client, openai_coder_client
 from memory import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlRequest
+from tracing import setup_observability, workflow_run_span
 from utils import log
 
 _BOLD = "\033[1m"
@@ -197,18 +198,17 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
                 log.error(f"✗  {event.executor_id}: {event.error}")
         return responses
 
-    try:
-        pending = await _drain(workflow.run(requirement, stream=True))
-        while pending:
-            pending = await _drain(workflow.run(stream=True, responses=pending))
-        log.info("Workflow complete.")
-
-    except Exception as e:
-        log.error(f"Workflow failed: {e}", exc_info=True)
+    with workflow_run_span():
+        try:
+            pending = await _drain(workflow.run(requirement, stream=True))
+            while pending:
+                pending = await _drain(workflow.run(stream=True, responses=pending))
+            log.info("Workflow complete.")
+        except Exception as e:
+            log.error(f"Workflow failed: {e}", exc_info=True)
 
 
 if __name__ == "__main__":
     REQUIREMENT = input("What do you want to build? ").strip()
     PROJECT_NAME = input("Project name (use the same name to continue an existing project): ").strip()
-
     asyncio.run(run_sdlc_workflow(requirement=REQUIREMENT, project_name=PROJECT_NAME))

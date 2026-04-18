@@ -18,6 +18,7 @@ Flow:
 from agent_framework import Executor, WorkflowContext, handler, response_handler
 
 from models import HitlDecision, HitlRequest
+from tracing import record_hitl_span
 from utils import get_workflow_state, log, set_workflow_state
 
 
@@ -66,6 +67,8 @@ class HumanGate(Executor):
         log.info(
             f"HumanGate: human responded — [{response.choice}] {response.label!r} → routing to {response.return_to!r}"
         )
+
+        record_hitl_span(original, response)
 
         # Persist the decision in workflow state for observability / Langfuse tracing
         state = get_workflow_state(ctx)

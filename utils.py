@@ -289,7 +289,7 @@ def get_prompt(name: str, version: int | None = None, variables: dict | None = N
 
     if os.getenv("USE_LOCAL_PROMPTS", "").lower() not in ("1", "true", "yes"):
         try:
-            from config import langfuse_client
+            from tracing import langfuse_client
 
             prompt = langfuse_client.get_prompt(name, version=version)
             return prompt.compile(**(variables or {}))
