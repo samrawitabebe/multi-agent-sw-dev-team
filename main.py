@@ -9,7 +9,7 @@ from agents.orchestration import BacklogManager, End
 from agents.product_owner import ProductOwner
 from agents.qa import QAEngineer
 from agents.reviewer import Reviewer
-from config import CHECKPOINT_DIR, openai_chat_client, openai_coder_client
+from config import CHECKPOINT_DIR, SDLC_MODE, openai_chat_client, openai_coder_client
 from memory import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlRequest, ReviewResult
 from tracing import setup_observability, workflow_run_span
@@ -41,7 +41,7 @@ async def _terminal_hitl_prompt(request: HitlRequest) -> HitlDecision:
         print(f"  {_BOLD}[{i}]{_RESET} {_YELLOW}{opt.label}{_RESET} — {opt.description}")
     print(f"{_CYAN}{_LINE}{_RESET}")
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     while True:
         try:
             raw = await loop.run_in_executor(
@@ -79,6 +79,13 @@ async def _terminal_hitl_prompt(request: HitlRequest) -> HitlDecision:
 
 async def run_sdlc_workflow(requirement: str, project_name: str):
     setup_observability()
+
+    repo_name = project_name if SDLC_MODE == "integrated" else None
+    if repo_name:
+        log.info(f"Integrated mode — DevOps will configure '{repo_name}'.")
+    else:
+        log.info("Local mode — no external integrations.")
+
     client = openai_chat_client()
     developer_client = openai_coder_client()
 
@@ -90,13 +97,13 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     developer = Developer(client=developer_client, memory=memory)
     reviewer = Reviewer(client=client, memory=memory)
     qa = QAEngineer(client=client)
-    devops = DevOps(memory=memory)
+    devops = DevOps(memory=memory, client=client, repo_name=repo_name)
     human_gate = HumanGate()
     end = End()
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     checkpoint_storage = FileCheckpointStorage(str(CHECKPOINT_DIR))
-    builder = WorkflowBuilder(start_executor=product_owner, checkpoint_storage=checkpoint_storage)
+    builder = WorkflowBuilder(start_executor=devops, checkpoint_storage=checkpoint_storage)
 
     builder.add_switch_case_edge_group(
         product_owner,
@@ -158,6 +165,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     builder.add_switch_case_edge_group(
         devops,
         [
+            Case(condition=lambda res: isinstance(res, str), target=product_owner),
             Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
             Case(
                 condition=lambda res: isinstance(res, DeploymentStatus),
@@ -215,4 +223,5 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
 if __name__ == "__main__":
     REQUIREMENT = input("What do you want to build? ").strip()
     PROJECT_NAME = input("Project name (use the same name to continue an existing project): ").strip()
+
     asyncio.run(run_sdlc_workflow(requirement=REQUIREMENT, project_name=PROJECT_NAME))

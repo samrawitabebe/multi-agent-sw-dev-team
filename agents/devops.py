@@ -1,18 +1,91 @@
-from agent_framework import Executor, WorkflowContext, handler
+from agent_framework import Agent, Executor, WorkflowContext, handler
+from agent_framework.openai import OpenAIChatCompletionClient
 
-from config import repo
+from config import GITHUB_OWNER, STANDARDS_PATH, repo
 from memory import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest, ReviewResult
-from utils import get_workflow_state, log
+from tools.mcp_tools import github_mcp_tool
+from utils import get_prompt, get_workflow_state, log
+
+
+def _summary(response) -> str:
+    parts: list[str] = []
+    for message in response.messages or []:
+        for content in getattr(message, "contents", []) or []:
+            if getattr(content, "type", None) == "text":
+                text = getattr(content, "text", None)
+                if text:
+                    parts.append(text)
+    return " ".join(parts).strip() or "(no summary)"
 
 
 class DevOps(Executor):
-    def __init__(self, memory: ProjectMemory, id: str | None = None):
+    def __init__(
+        self,
+        memory: ProjectMemory,
+        client: OpenAIChatCompletionClient | None = None,
+        repo_name: str | None = None,
+        id: str | None = None,
+    ):
         super().__init__(id=id or "DevOps")
         self._memory = memory
+        self._repo_name = repo_name
+        self._client = client
+        self._standards = self._load_standards()
+        self._agent: Agent | None = None
+        if client is not None and repo_name:
+            self._agent = Agent(
+                name="DevOpsAgent",
+                instructions=get_prompt(
+                    "devops-agent-instructions",
+                    variables={
+                        "project_constitution": self._standards
+                        or "(no project constitution provided — proceed with best judgement)"
+                    },
+                ),
+                client=client,
+                tools=[github_mcp_tool("devops")],
+                context_providers=memory.context_providers_for("DevOpsAgent"),
+            )
+
+    @staticmethod
+    def _load_standards() -> str:
+        if STANDARDS_PATH.exists():
+            return STANDARDS_PATH.read_text(encoding="utf-8").strip()
+        log.warning("DevOps: standards.md not found — proceeding without project constitution.")
+        return ""
 
     @handler
-    async def deploy_locally(
+    async def configure(
+        self,
+        goal: str,
+        ctx: WorkflowContext[str | DeploymentStatus],
+    ) -> None:
+        if not self._repo_name or self._agent is None:
+            log.info("DevOps: local mode — skipping configuration, forwarding goal to ProductOwner.")
+            await ctx.send_message(goal)
+            return
+
+        log.info(f"DevOps: configuring repo '{GITHUB_OWNER}/{self._repo_name}'.")
+        prompt = get_prompt(
+            "devops-configure-task",
+            variables={
+                "owner": GITHUB_OWNER,
+                "repo": self._repo_name,
+                "goal": goal,
+                "project_constitution": self._standards or "(none provided)",
+            },
+        )
+        try:
+            async with self._agent:
+                response = await self._agent.run(prompt)
+            log.info(f"DevOps: configuration report — {_summary(response)}")
+        except Exception as e:
+            log.error(f"DevOps: configuration failed ({e}) — forwarding goal to ProductOwner.")
+        await ctx.send_message(goal)
+
+    @handler
+    async def deploy(
         self,
         review: ReviewResult,
         ctx: WorkflowContext[DeploymentStatus | ReviewResult | HitlRequest],
@@ -110,5 +183,5 @@ class DevOps(Executor):
         await self._memory.store(state)
 
         await ctx.send_message(
-            DeploymentStatus(environment="local", status="success", details="Merged code to main branch.")
+            DeploymentStatus(environment="local", status="SUCCESS", details="Merged code to main branch.")
         )

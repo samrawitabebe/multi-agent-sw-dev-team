@@ -1,7 +1,7 @@
 import textwrap
 
 from agent_framework import Agent, Executor, WorkflowContext, handler
-from agent_framework.openai import OpenAIChatClient
+from agent_framework.openai import OpenAIChatCompletionClient
 
 from config import openai_coder_client, repo
 from models import DeploymentStatus, ExecutionResult, HitlDecision, HitlOption, HitlRequest, ReviewResult, WorkflowState
@@ -16,7 +16,7 @@ from utils import (
 
 
 class QAEngineer(Executor):
-    def __init__(self, client: OpenAIChatClient, id: str | None = None):
+    def __init__(self, client: OpenAIChatCompletionClient, id: str | None = None):
         super().__init__(id=id or "QA")
         self.client = client
         planner = SandboxPlanner(client=openai_coder_client())

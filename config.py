@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from agent_framework.openai import OpenAIChatClient
+from agent_framework.openai import OpenAIChatCompletionClient
 from dotenv import load_dotenv
 
 from repository import Repository
@@ -12,6 +12,9 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL")
 OPENAI_MODEL_NAME = os.getenv("OPENAI_MODEL_NAME")
 MEM0_API_KEY = os.getenv("MEM0_API_KEY")
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
+GITHUB_OWNER = os.getenv("GITHUB_OWNER")
+SDLC_MODE = os.getenv("SDLC_MODE", "local")
 
 if not all([OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL_NAME]):
     raise ValueError(
@@ -25,10 +28,9 @@ repo = Repository(str(BASE_DIR / "repo"))
 repo.init_repo()
 
 
-def openai_chat_client() -> OpenAIChatClient:
-    """Returns the configured OpenAI client."""
-    return OpenAIChatClient(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+def openai_chat_client() -> OpenAIChatCompletionClient:
+    return OpenAIChatCompletionClient(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
 
 
-def openai_coder_client() -> OpenAIChatClient:
-    return OpenAIChatClient(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+def openai_coder_client() -> OpenAIChatCompletionClient:
+    return OpenAIChatCompletionClient(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)

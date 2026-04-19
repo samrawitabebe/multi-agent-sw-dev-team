@@ -25,6 +25,8 @@ class BacklogManager(Executor):
         if isinstance(incoming, DeploymentStatus):
             if incoming.status == "SKIPPED":
                 log.warning(f"Story skipped: {incoming.details}")
+            elif incoming.status == "FAILED":
+                log.error(f"Deployment failed: {incoming.details}")
             elif incoming.status == "ABORTED":
                 await ctx.send_message(incoming)
                 return

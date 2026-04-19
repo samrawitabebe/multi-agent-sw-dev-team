@@ -101,7 +101,6 @@ class Developer(Executor):
             response = await asyncio.wait_for(
                 self.agent.run(
                     prompt,
-                    session=None,
                     options={"response_format": {"type": "json_schema", "schema": CodeIncrement.model_json_schema()}},
                 ),
                 timeout=150.0,

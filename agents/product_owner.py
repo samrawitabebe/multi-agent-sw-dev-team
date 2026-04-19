@@ -1,5 +1,5 @@
 from agent_framework import Agent, Executor, WorkflowContext, handler
-from agent_framework.openai import OpenAIChatClient
+from agent_framework.openai import OpenAIChatCompletionClient
 
 from config import STANDARDS_PATH
 from memory import ProjectMemory
@@ -10,7 +10,12 @@ _MIN_STORIES = 5
 
 
 class ProductOwner(Executor):
-    def __init__(self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None):
+    def __init__(
+        self,
+        client: OpenAIChatCompletionClient,
+        memory: ProjectMemory,
+        id: str | None = None,
+    ):
         super().__init__(id=id or "ProductOwner")
         self.client = client
         self.memory = memory
@@ -38,10 +43,8 @@ class ProductOwner(Executor):
     @handler
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog | HitlRequest | DeploymentStatus]) -> None:
         log.info(f"Decomposing project goal: {goal}")
-
         backlog = await self._generate_backlog(goal)
         log.info(f"Created backlog with {len(backlog.stories)} stories.")
-
         await self._emit_or_gate(backlog, goal, ctx)
 
     @handler

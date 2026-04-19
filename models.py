@@ -84,3 +84,4 @@ class WorkflowState(BaseModel):
     max_revisions: int = 3
     human_guidance: str | None = None
     hitl_decisions: list[HitlDecision] = Field(default_factory=list)
+    repo_name: str | None = None
