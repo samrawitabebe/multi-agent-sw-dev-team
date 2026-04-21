@@ -5,6 +5,7 @@ class UserStory(BaseModel):
     title: str
     description: str
     acceptance_criteria: list[str]
+    issue_number: int | None = None
 
 
 class Backlog(BaseModel):
@@ -63,8 +64,6 @@ class HitlRequest(BaseModel):
 
 
 class HitlDecision(BaseModel):
-    """Records a single human intervention in the workflow."""
-
     return_to: str = ""
     agent: str
     reason: str
@@ -84,4 +83,3 @@ class WorkflowState(BaseModel):
     max_revisions: int = 3
     human_guidance: str | None = None
     hitl_decisions: list[HitlDecision] = Field(default_factory=list)
-    repo_name: str | None = None

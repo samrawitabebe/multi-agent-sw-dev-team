@@ -1,7 +1,7 @@
 import textwrap
 
 from agent_framework import Agent, Executor, WorkflowContext, handler
-from agent_framework.openai import OpenAIChatClient
+from agent_framework.openai import OpenAIChatCompletionClient
 
 from memory import ProjectMemory
 from models import CodeIncrement, DeploymentStatus, HitlDecision, HitlOption, HitlRequest, ReviewResult
@@ -14,7 +14,7 @@ from utils import (
 
 
 class Reviewer(Executor):
-    def __init__(self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None):
+    def __init__(self, client: OpenAIChatCompletionClient, memory: ProjectMemory, id: str | None = None):
         super().__init__(id=id or "Reviewer")
         self.client = client
         self.memory = memory

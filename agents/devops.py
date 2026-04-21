@@ -8,17 +8,6 @@ from tools.mcp_tools import github_mcp_tool
 from utils import get_prompt, get_workflow_state, log
 
 
-def _summary(response) -> str:
-    parts: list[str] = []
-    for message in response.messages or []:
-        for content in getattr(message, "contents", []) or []:
-            if getattr(content, "type", None) == "text":
-                text = getattr(content, "text", None)
-                if text:
-                    parts.append(text)
-    return " ".join(parts).strip() or "(no summary)"
-
-
 class DevOps(Executor):
     def __init__(
         self,
@@ -78,8 +67,8 @@ class DevOps(Executor):
         )
         try:
             async with self._agent:
-                response = await self._agent.run(prompt)
-            log.info(f"DevOps: configuration report — {_summary(response)}")
+                await self._agent.run(prompt)
+            log.info("DevOps: configuration complete.")
         except Exception as e:
             log.error(f"DevOps: configuration failed ({e}) — forwarding goal to ProductOwner.")
         await ctx.send_message(goal)

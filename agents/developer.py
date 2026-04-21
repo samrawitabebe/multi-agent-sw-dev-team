@@ -2,7 +2,7 @@ import asyncio
 import textwrap
 
 from agent_framework import Agent, Executor, WorkflowContext, handler
-from agent_framework.openai import OpenAIChatClient
+from agent_framework.openai import OpenAIChatCompletionClient
 
 from config import repo
 from memory import ProjectMemory
@@ -27,15 +27,12 @@ from utils import (
 
 
 class Developer(Executor):
-    """
-    Implements user stories by writing source code patches.
-
-    HITL gate: triggered when the revision counter reaches max_revisions
-    without passing review/QA. The operator is asked to retry, provide
-    guidance, skip the story, or abort the workflow.
-    """
-
-    def __init__(self, client: OpenAIChatClient, memory: ProjectMemory, id: str | None = None):
+    def __init__(
+        self,
+        client: OpenAIChatCompletionClient,
+        memory: ProjectMemory,
+        id: str | None = None,
+    ):
         super().__init__(id=id or "Developer")
         self.client = client
         self.memory = memory
@@ -49,7 +46,6 @@ class Developer(Executor):
     @staticmethod
     def _build_user_prompt(state: WorkflowState, message: UserStory | ReviewResult) -> str:
         story = state.current_story
-
         guidance_section = f"\nHuman Guidance:\n{state.human_guidance}\n" if state.human_guidance else ""
 
         if isinstance(message, UserStory):
@@ -96,7 +92,6 @@ class Developer(Executor):
         raise ValueError(f"Developer: unsupported message type: {type(message)}")
 
     async def _run_agent(self, prompt: str) -> CodeIncrement:
-        """Run the LLM agent with a timeout and return a validated CodeIncrement."""
         try:
             response = await asyncio.wait_for(
                 self.agent.run(
@@ -120,12 +115,6 @@ class Developer(Executor):
         message: UserStory | ReviewResult,
         ctx: WorkflowContext[CodeIncrement | DeploymentStatus | HitlRequest],
     ) -> None:
-        """
-        Implement a new story or revise based on reviewer/QA feedback.
-
-        If the revision limit is reached, forward a HitlRequest to HumanGate
-        and suspend; the decision arrives via handle_hitl_decision().
-        """
         state = get_workflow_state(ctx)
 
         if isinstance(message, UserStory):
@@ -144,7 +133,7 @@ class Developer(Executor):
                     HitlRequest(
                         return_to="Developer",
                         agent="Developer",
-                        reason=(f"Max revisions ({state.max_revisions}) reached without passing Review/QA."),
+                        reason=f"Max revisions ({state.max_revisions}) reached without passing Review/QA.",
                         context={
                             "Story": state.current_story.title,
                             "Last feedback": message.feedback,
@@ -174,9 +163,8 @@ class Developer(Executor):
 
         state = get_workflow_state(ctx)
         state.artifact = artifact
-        state.human_guidance = None  # consumed; clear for next iteration
+        state.human_guidance = None
         set_workflow_state(ctx, state)
-
         await ctx.send_message(artifact)
 
     @handler
@@ -185,15 +173,6 @@ class Developer(Executor):
         decision: HitlDecision,
         ctx: WorkflowContext[CodeIncrement | DeploymentStatus],
     ) -> None:
-        """
-        Resume after the operator responds to the max-revisions gate.
-
-        Possible paths:
-          - Retry    → reset revision count and re-run with existing context
-          - Guidance → store guidance, reset count, re-run
-          - Skip     → emit DeploymentStatus(SKIPPED) → BacklogManager
-          - Abort    → emit DeploymentStatus(ABORTED) → End
-        """
         state = get_workflow_state(ctx)
         if not state.current_story:
             log.error("Developer: received HITL decision but no current story in state.")
@@ -206,9 +185,7 @@ class Developer(Executor):
                 DeploymentStatus(
                     environment="local",
                     status="SKIPPED",
-                    details=(
-                        f"Story '{state.current_story.title}' skipped by human after {state.max_revisions} revisions."
-                    ),
+                    details=f"Story '{state.current_story.title}' skipped by human after {state.max_revisions} revisions.",
                 )
             )
             return
@@ -224,7 +201,6 @@ class Developer(Executor):
             )
             return
 
-        # Retry or Guidance — reset revision count so fresh attempts are allowed
         state.revision_count = 0
         if decision.label == "Guidance" and decision.guidance:
             state.human_guidance = decision.guidance
@@ -234,15 +210,7 @@ class Developer(Executor):
 
         set_workflow_state(ctx, state)
 
-        # Re-implement from the current story using the latest ReviewResult feedback
-        # The last known artifact is still in state.artifact; build from scratch
-        story = state.current_story
-        prompt = self._build_user_prompt(
-            state,
-            # Re-run as if receiving the story fresh (guidance is now in state)
-            story,
-        )
-        artifact = await self._run_agent(prompt)
+        artifact = await self._run_agent(self._build_user_prompt(state, state.current_story))
 
         log.info(
             f"Developer: retry patch ready — "
@@ -255,5 +223,4 @@ class Developer(Executor):
         state.artifact = artifact
         state.human_guidance = None
         set_workflow_state(ctx, state)
-
         await ctx.send_message(artifact)

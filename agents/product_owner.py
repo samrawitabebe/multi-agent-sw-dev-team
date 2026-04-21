@@ -90,7 +90,10 @@ class ProductOwner(Executor):
         )
         if not response.value:
             raise ValueError("Failed to generate a valid project backlog.")
-        return Backlog(**response.value) if isinstance(response.value, dict) else response.value
+        backlog = Backlog(**response.value) if isinstance(response.value, dict) else response.value
+        for i, story in enumerate(backlog.stories):
+            story.issue_number = i + 1
+        return backlog
 
     async def _emit_or_gate(
         self, backlog: Backlog, goal: str, ctx: WorkflowContext[Backlog | HitlRequest | DeploymentStatus]
