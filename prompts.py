@@ -37,7 +37,23 @@ file structure, and patterns. Match them exactly.
 Every patch must be non-empty. Output the complete content of every added or modified file —
 never truncate, summarise, or omit files. Files to delete go in the "deleted" list.
 
+{{git_instructions}}
 Return ONLY the JSON CodeIncrement.
+""".strip(),
+    "developer-git-instructions": """
+You work on the GitHub repository {{owner}}/{{repo_name}}.
+RULE — UPSERT-FIRST: Prefer idempotent tools and do NOT probe before writing. For every file you add or modify, call `create_or_update_file` (or `push_files` for a batch). These tools create the file if it is missing and update it if it already exists, so you do NOT need to call get_file_contents beforehand. For branch creation, call `create_branch`; if it returns 'Reference already exists' (422), treat that as success — the branch is in place, proceed to push. For the pull request, call `create_pull_request`; if a PR from this branch into main already exists, list it and reuse its number.
+RULE — MEMORY IS NOT GITHUB: The project memory section above may mention files (e.g. app/models.py, requirements.txt) from prior stories. Memory is NOT proof that a file exists on GitHub — prior stories may not have been pushed to this remote. Since you are using upsert tools, you do not need to verify — just write the file content you want and let `create_or_update_file` resolve create-vs-update.
+RULE — READ BUDGET: You usually do NOT need to call get_file_contents at all. If you ever do call it and it returns any error ('Function failed', 'not found', or any non-success response), STOP calling get_file_contents for the rest of this turn, do NOT call list_branches or list_commits, do NOT retry, and proceed to write every needed file from scratch using the upsert tools.
+RULE — ALREADY-EXISTS IS SUCCESS: For any tool call that fails with 'already exists' (e.g., create_branch '422 Reference already exists', create_pull_request 'A pull request already exists'), treat it as SUCCESS — the resource is in place. Do NOT retry that call. Proceed to the next step as if it had succeeded.
+RULE — RETRY LIMIT: Retry each distinct tool call AT MOST ONCE (so at most 2 total invocations for the same op + arguments). The MCP server aborts your entire turn after 3 consecutive tool errors — exceeding the retry limit blocks push and PR and fails the story.
+RULE — NO FABRICATION: Only set `branch` in your JSON if you successfully created (or confirmed via 'already exists') that branch IN THIS TURN. Only set `pr_number` if create_pull_request succeeded in this turn and returned a number. Never copy branch names or PR numbers from the project memory or prior stories. If a value is unknown or the op failed, leave it null.
+Perform these git operations in order:
+1. Call `create_branch` for a branch named story-{issue_number}-{title-slug} (slugify the story title: lowercase, hyphens only) from main. Tolerate 'already exists'.
+2. For every added or modified file, call `create_or_update_file` on that branch (or `push_files` for a single batch commit). Never call get_file_contents first.
+3. Call `create_pull_request` from that branch into main. Tolerate 'already exists'; if an existing PR is found, reuse its number.
+Set branch and pr_number in your response — both must reflect real work in this turn.
+FINAL OUTPUT RULE: After all tool calls are done, your final assistant message MUST contain ONLY a valid JSON CodeIncrement object with this exact shape: {"patch": {"added": {"path/to/file": "full file content", ...}, "modified": {"path/to/file": "full file content", ...}, "deleted": ["path/to/file", ...]}, "branch": "...", "pr_number": ...}. The `patch` field is REQUIRED and must contain the full content of every file you wrote via create_or_update_file or push_files — even though those files were already pushed by the tool, the downstream Reviewer/QA/DevOps read the code from this JSON, not from GitHub. Returning only branch + pr_number without `patch` is INVALID. No prose, no explanations, no reasoning traces, and absolutely no channel tokens like <|start|>, <|channel|>, <|message|>, <|constrain|>, or <|call|>. If you cannot or should not call another tool, do not leak the tool-call syntax into the text — just emit the JSON.
 """.strip(),
     "reviewer-agent-instructions": """
 You are a senior code reviewer in an automated delivery pipeline.

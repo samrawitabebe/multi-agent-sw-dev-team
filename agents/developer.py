@@ -1,10 +1,12 @@
 import asyncio
+import json
+import re
 import textwrap
 
 from agent_framework import Agent, Executor, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
-from config import repo
+from config import GITHUB_OWNER, repo
 from memory import ProjectMemory
 from models import (
     CodeIncrement,
@@ -16,6 +18,7 @@ from models import (
     UserStory,
     WorkflowState,
 )
+from tools.mcp_tools import github_mcp_tool
 from utils import (
     build_patch_context,
     format_codebase,
@@ -31,22 +34,43 @@ class Developer(Executor):
         self,
         client: OpenAIChatCompletionClient,
         memory: ProjectMemory,
+        repo_name: str | None = None,
         id: str | None = None,
     ):
         super().__init__(id=id or "Developer")
         self.client = client
         self.memory = memory
-        self.agent = Agent(
+        self._repo_name = repo_name
+
+        if repo_name:
+            git_instructions = get_prompt(
+                "developer-git-instructions",
+                variables={"owner": GITHUB_OWNER, "repo_name": repo_name},
+            )
+        else:
+            git_instructions = ""
+
+        agent_kwargs = dict(
             name="DeveloperAgent",
-            instructions=get_prompt("developer-agent-instructions"),
+            instructions=get_prompt("developer-agent-instructions", variables={"git_instructions": git_instructions}),
             client=self.client,
             context_providers=memory.context_providers_for("DeveloperAgent"),
         )
+        if repo_name:
+            agent_kwargs["tools"] = [github_mcp_tool("developer")]
+        self.agent = Agent(**agent_kwargs)
 
-    @staticmethod
-    def _build_user_prompt(state: WorkflowState, message: UserStory | ReviewResult) -> str:
+    def _build_user_prompt(self, state: WorkflowState, message: UserStory | ReviewResult) -> str:
         story = state.current_story
         guidance_section = f"\nHuman Guidance:\n{state.human_guidance}\n" if state.human_guidance else ""
+        codebase_section = (
+            ""
+            if self._repo_name
+            else (
+                f"Existing Codebase (for reference only — do NOT copy unchanged files):\n"
+                f"{format_codebase(repo.read_main_tree())}"
+            )
+        )
 
         if isinstance(message, UserStory):
             return textwrap.dedent(f"""
@@ -57,8 +81,7 @@ class Developer(Executor):
                 Acceptance Criteria:
                 {chr(10).join(f"- {c}" for c in story.acceptance_criteria)}
                 {guidance_section}
-                Existing Codebase (for reference only — do NOT copy unchanged files):
-                {format_codebase(repo.read_main_tree())}
+                {codebase_section}
 
                 CRITICAL: You MUST produce a non-empty patch. If the endpoint or feature
                 does not yet exist in the codebase above, add or modify the relevant files.
@@ -91,23 +114,70 @@ class Developer(Executor):
 
         raise ValueError(f"Developer: unsupported message type: {type(message)}")
 
+    @staticmethod
+    def _parse_artifact(text: str | None) -> CodeIncrement | None:
+        if not text:
+            return None
+        cleaned = re.sub(r"<\|[^|]*\|>", "", text).strip()
+        candidates = [cleaned]
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if match:
+            candidates.append(match.group())
+        for candidate in candidates:
+            try:
+                return CodeIncrement(**json.loads(candidate))
+            except (json.JSONDecodeError, TypeError, ValueError):
+                continue
+        return None
+
     async def _run_agent(self, prompt: str) -> CodeIncrement:
         try:
-            response = await asyncio.wait_for(
-                self.agent.run(
-                    prompt,
-                    options={"response_format": {"type": "json_schema", "schema": CodeIncrement.model_json_schema()}},
-                ),
-                timeout=150.0,
-            )
+            if self._repo_name:
+                async with self.agent:
+                    response = await self.agent.run(prompt)
+                    artifact = self._parse_artifact(response.text)
+                    if artifact is None:
+                        log.warning(
+                            f"Developer: primary output not parseable — attempting recovery. "
+                            f"Head: {(response.text or '')[:300]!r}"
+                        )
+                        recovery_prompt = (
+                            f"{prompt}\n\n"
+                            "IMPORTANT: Your previous response was not a valid JSON CodeIncrement. "
+                            "Do NOT call any tools in this recovery step. Output ONLY the JSON "
+                            "CodeIncrement now — no prose, no channel tokens. "
+                            "Set `branch` to null and `pr_number` to null in this response — "
+                            "their real values cannot be verified from this step. Never copy "
+                            "branch names or PR numbers from the project memory or prior stories."
+                        )
+                        options = {
+                            "response_format": {
+                                "type": "json_schema",
+                                "schema": CodeIncrement.model_json_schema(),
+                            }
+                        }
+                        recovery = await self.agent.run(recovery_prompt, options=options)
+                        raw = recovery.value
+                        if isinstance(raw, CodeIncrement):
+                            return raw
+                        if isinstance(raw, dict):
+                            return CodeIncrement(**raw)
+                        artifact = self._parse_artifact(recovery.text)
+                    if artifact is None:
+                        raise ValueError("Developer: LLM returned no valid CodeIncrement.")
+                    return artifact
+            else:
+                options = {"response_format": {"type": "json_schema", "schema": CodeIncrement.model_json_schema()}}
+                response = await asyncio.wait_for(self.agent.run(prompt, options=options), timeout=150.0)
+                raw = response.value
         except asyncio.TimeoutError:
             log.error("Developer: LLM timed out.")
             raise
 
-        if not response.value:
+        if not raw:
             raise ValueError("Developer: LLM returned no valid CodeIncrement.")
 
-        return CodeIncrement(**response.value) if isinstance(response.value, dict) else response.value
+        return CodeIncrement(**raw) if isinstance(raw, dict) else raw
 
     @handler
     async def develop(
@@ -160,9 +230,12 @@ class Developer(Executor):
             f"~{len(artifact.patch.modified)} modified, "
             f"-{len(artifact.patch.deleted)} deleted"
         )
+        if artifact.pr_number:
+            log.info(f"Developer: PR #{artifact.pr_number} opened on branch '{artifact.branch}'")
 
         state = get_workflow_state(ctx)
         state.artifact = artifact
+        state.pr_number = artifact.pr_number
         state.human_guidance = None
         set_workflow_state(ctx, state)
         await ctx.send_message(artifact)
@@ -218,9 +291,12 @@ class Developer(Executor):
             f"~{len(artifact.patch.modified)} modified, "
             f"-{len(artifact.patch.deleted)} deleted"
         )
+        if artifact.pr_number:
+            log.info(f"Developer: PR #{artifact.pr_number} opened on branch '{artifact.branch}'")
 
         state = get_workflow_state(ctx)
         state.artifact = artifact
+        state.pr_number = artifact.pr_number
         state.human_guidance = None
         set_workflow_state(ctx, state)
         await ctx.send_message(artifact)

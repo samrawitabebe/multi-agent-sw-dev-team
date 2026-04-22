@@ -17,6 +17,14 @@ from tracing import setup_observability, workflow_run_span
 from utils import log
 
 
+def _summarise_tool_args(args: dict) -> str:
+    parts = []
+    for k, v in (args or {}).items():
+        s = str(v)
+        parts.append(f"{k}={s[:60]!r}" if len(s) > 60 else f"{k}={s!r}")
+    return ", ".join(parts)
+
+
 async def run_sdlc_workflow(requirement: str, project_name: str):
     setup_observability()
 
@@ -33,7 +41,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
 
     product_owner = ProductOwner(client=client, memory=memory)
     manager = BacklogManager()
-    developer = Developer(client=developer_client, memory=memory)
+    developer = Developer(client=developer_client, memory=memory, repo_name=repo_name)
     reviewer = Reviewer(client=client, memory=memory)
     qa = QAEngineer(client=client)
     devops = DevOps(memory=memory, client=client, repo_name=repo_name)
@@ -130,7 +138,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
 
     log.info(f"Starting SDLC workflow for: '{requirement}' (project: '{project_name}')")
 
-    async def _drain(stream) -> dict:
+    async def process_events(stream) -> dict:
         responses = {}
         async for event in stream:
             if event.type == "executor_started":
@@ -142,13 +150,17 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
                 responses[event.request_id] = decision
             elif event.type == "error":
                 log.error(f"✗  {event.executor_id}: {event.error}")
+            elif event.type == "tool_call":
+                log.info(f"   🔧 {event.tool_name}({_summarise_tool_args(event.arguments)})")
+            elif event.type == "tool_result":
+                log.info(f"   ↩  {event.tool_name}: {str(event.result)[:120]}")
         return responses
 
     with workflow_run_span():
         try:
-            pending = await _drain(workflow.run(requirement, stream=True))
+            pending = await process_events(workflow.run(requirement, stream=True))
             while pending:
-                pending = await _drain(workflow.run(stream=True, responses=pending))
+                pending = await process_events(workflow.run(stream=True, responses=pending))
             log.info("Workflow complete.")
         except Exception as e:
             log.error(f"Workflow failed: {e}", exc_info=True)

@@ -20,6 +20,8 @@ class PatchSet(BaseModel):
 
 class CodeIncrement(BaseModel):
     patch: PatchSet
+    branch: str | None = None
+    pr_number: int | None = None
 
 
 class ReviewResult(BaseModel):
@@ -83,3 +85,4 @@ class WorkflowState(BaseModel):
     max_revisions: int = 3
     human_guidance: str | None = None
     hitl_decisions: list[HitlDecision] = Field(default_factory=list)
+    pr_number: int | None = None
