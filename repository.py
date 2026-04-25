@@ -2,7 +2,6 @@ import datetime
 import json
 import shutil
 from pathlib import Path
-from typing import Dict
 
 
 class Repository:
@@ -31,7 +30,7 @@ class Repository:
     # Reading
     # ------------------------------------------------------------------
 
-    def read_tree(self, path: Path) -> Dict[str, str]:
+    def read_tree(self, path: Path) -> dict[str, str]:
         tree = {}
         if not path.exists():
             return tree
@@ -44,17 +43,17 @@ class Repository:
                     continue
         return tree
 
-    def read_main_tree(self) -> Dict[str, str]:
+    def read_main_tree(self) -> dict[str, str]:
         return self.read_tree(self.main)
 
-    def read_working_tree(self) -> Dict[str, str]:
+    def read_working_tree(self) -> dict[str, str]:
         return self.read_tree(self.working)
 
     # ------------------------------------------------------------------
     # Writing
     # ------------------------------------------------------------------
 
-    def write_tree(self, tree: Dict[str, str], target: Path):
+    def write_tree(self, tree: dict[str, str], target: Path):
         for rel_path, content in tree.items():
             file_path = target / rel_path
             file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -82,7 +81,7 @@ class Repository:
     # Merge & commit
     # ------------------------------------------------------------------
 
-    def apply_patch(self, patch) -> Dict[str, str]:
+    def apply_patch(self, patch) -> dict[str, str]:
         """
         Apply a PatchSet to a working copy of main and return the resulting tree.
         Does NOT write to disk; call commit() to persist.
@@ -102,7 +101,7 @@ class Repository:
         new_tree = self.apply_patch(patch)
 
         # Snapshot before overwrite
-        ts = datetime.datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         safe_title = "".join(c if c.isalnum() or c in "-_" else "_" for c in story_title)[:40]
         commit_slug = f"{ts}_{safe_title}" if safe_title else ts
         commit_dir = self.commits / commit_slug
@@ -129,8 +128,8 @@ class Repository:
 
         return commit_slug
 
-    def overwrite_main(self, tree: Dict[str, str]):
-        """Compatibility shim — prefer commit() for new code."""
+    def overwrite_main(self, tree: dict[str, str]):
+        """Replace the main tree with a pre-built file tree."""
         if self.main.exists():
             shutil.rmtree(self.main)
         self.main.mkdir(parents=True, exist_ok=True)

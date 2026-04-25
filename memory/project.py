@@ -1,88 +1,18 @@
-"""
-ProjectMemory — mem0-backed memory layer for the SDLC multi-agent system.
-
-Scoping:
-  user_id = sanitised project name  (all agents share the same project memories)
-"""
-
 import re
-from typing import Any
 
-from agent_framework import AgentSession, ContextProvider, SessionContext
-
-from config import MEM0_API_KEY
-from utils import log
+from memory.provider import ProjectMemoryProvider
+from utils.logging import log
 
 
 def _sanitise(project_name: str) -> str:
-    """Sanitise project name for use as mem0 user_id (max 64 chars)."""
     return re.sub(r"[^a-zA-Z0-9_-]", "_", project_name).lower()[:64]
-
-
-class ProjectMemoryProvider(ContextProvider):
-    """
-    Injects relevant project memories into each agent call before the LLM runs.
-
-    before_run: searches mem0 using the current input as a query and extends
-    the agent's system instructions with matching memories so the agent can
-    reference the established tech stack, file structure, and deployed history.
-
-    after_run: intentionally empty. Memories are stored explicitly via
-    ProjectMemory.store() only after a story is successfully deployed.
-    """
-
-    def __init__(self, source_id: str, mem0_client: Any, user_id: str) -> None:
-        super().__init__(source_id)
-        self._client = mem0_client
-        self._user_id = user_id
-
-    async def before_run(
-        self,
-        *,
-        agent: Any,
-        session: AgentSession,
-        context: SessionContext,
-        state: dict[str, Any],
-    ) -> None:
-        """Search mem0 and inject relevant project memories as instructions."""
-        query = "\n".join(msg.text for msg in context.input_messages if msg and msg.text and msg.text.strip())
-        if not query.strip():
-            return
-
-        try:
-            results = await self._client.search(
-                query=query,
-                filters={"AND": [{"user_id": self._user_id}]},
-                limit=5,
-            )
-            memories = results.get("results", []) if isinstance(results, dict) else results
-            if not memories:
-                return
-            lines = "\n".join(f"- {m['memory']}" for m in memories if m.get("memory"))
-            if lines:
-                context.extend_instructions(
-                    self.source_id,
-                    f"Project context from previously deployed stories:\n{lines}",
-                )
-        except Exception as e:
-            log.warning(f"ProjectMemoryProvider: search failed ({e})")
-
-    async def after_run(
-        self,
-        *,
-        agent: Any,
-        session: AgentSession,
-        context: SessionContext,
-        state: dict[str, Any],
-    ) -> None:
-        """Intentionally empty — storage happens in ProjectMemory.store()."""
 
 
 class ProjectMemory:
     """
     Mem0 memory layer scoped to a single project.
 
-    Use context_providers_for(agent_name) to get the list to pass to Agent.
+    Use providers_for(agent_name) to obtain context providers for an Agent.
     Call store(state) after a story is successfully deployed.
     """
 
@@ -94,8 +24,10 @@ class ProjectMemory:
         self._init()
 
     def _init(self) -> None:
+        from config import MEM0_API_KEY
+
         if not MEM0_API_KEY:
-            log.warning("ProjectMemory: MEM0_API_KEY not set — memory disabled. Add MEM0_API_KEY to .env to enable.")
+            log.warning("ProjectMemory: MEM0_API_KEY not set — memory disabled.")
             return
         try:
             from mem0 import AsyncMemoryClient
@@ -108,14 +40,7 @@ class ProjectMemory:
         except Exception as e:
             log.warning(f"ProjectMemory: failed to initialise ({e})")
 
-    def context_providers_for(self, agent_name: str) -> list:
-        """
-        Return a list containing a ProjectMemoryProvider for the given agent.
-        Returns an empty list if memory is disabled so Agent() receives [].
-
-        Usage:
-            Agent(..., context_providers=memory.context_providers_for("DeveloperAgent"))
-        """
+    def providers_for(self, agent_name: str) -> list:
         if not self._enabled:
             return []
         return [
@@ -127,7 +52,6 @@ class ProjectMemory:
         ]
 
     async def store(self, state) -> None:
-        """Extract and store project knowledge from a deployed story."""
         if not self._enabled or not state.current_story:
             return
 
@@ -140,10 +64,7 @@ class ProjectMemory:
         code_sample = ""
         if artifact:
             samples = []
-            for fname, content in {
-                **artifact.patch.added,
-                **artifact.patch.modified,
-            }.items():
+            for fname, content in {**artifact.patch.added, **artifact.patch.modified}.items():
                 samples.append(f"{fname}:\n{content[:300]}")
             code_sample = "\n\n".join(samples[:3])
 
@@ -181,17 +102,13 @@ class ProjectMemory:
             await self._client.add(
                 messages,
                 user_id=self._user_id,
-                metadata={
-                    "story": story.title,
-                    "revision_count": state.revision_count,
-                },
+                metadata={"story": story.title, "revision_count": state.revision_count},
             )
             log.info(f"ProjectMemory: stored memories for '{story.title}'")
         except Exception as e:
             log.warning(f"ProjectMemory: store failed ({e})")
 
     async def reset(self) -> None:
-        """Delete all memories for this project. Call before a fresh workflow run."""
         if not self._enabled:
             return
         try:

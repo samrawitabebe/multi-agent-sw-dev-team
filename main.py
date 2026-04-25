@@ -2,14 +2,9 @@ import asyncio
 
 from agent_framework import Case, Default, FileCheckpointStorage, WorkflowBuilder
 
-from agents.developer import Developer
-from agents.devops import DevOps
-from agents.human_gate import HumanGate
-from agents.orchestration import BacklogManager, End
-from agents.product_owner import ProductOwner
-from agents.qa import QAEngineer
-from agents.reviewer import Reviewer
-from config import CHECKPOINT_DIR, SDLC_MODE, openai_chat_client, openai_coder_client
+from agents import Developer, DevOps, End, HumanGate, ProductOwner, QAEngineer, Reviewer, SandboxPlanner
+from agents.orchestration import BacklogManager
+from config import CHECKPOINT_DIR, CODER_MODEL, SDLC_MODE, openai_client
 from hitl import terminal_hitl_prompt
 from memory import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlRequest, ReviewResult
@@ -34,8 +29,8 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     else:
         log.info("Local mode — no external integrations.")
 
-    client = openai_chat_client()
-    developer_client = openai_coder_client()
+    client = openai_client()
+    developer_client = openai_client(model=CODER_MODEL)
 
     memory = ProjectMemory(project_name=project_name)
 
@@ -43,7 +38,8 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     manager = BacklogManager()
     developer = Developer(client=developer_client, memory=memory, repo_name=repo_name)
     reviewer = Reviewer(client=client, memory=memory)
-    qa = QAEngineer(client=client)
+    planner = SandboxPlanner(client=client)
+    qa = QAEngineer(client=client, planner=planner)
     devops = DevOps(memory=memory, client=client, repo_name=repo_name)
     human_gate = HumanGate()
     end = End()

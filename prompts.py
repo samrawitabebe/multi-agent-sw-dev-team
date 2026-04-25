@@ -40,6 +40,39 @@ never truncate, summarise, or omit files. Files to delete go in the "deleted" li
 {{git_instructions}}
 Return ONLY the JSON CodeIncrement.
 """.strip(),
+    "developer-implement-story": """
+Task: Implement the following user story.
+
+Title: {{title}}
+Description: {{description}}
+Acceptance Criteria:
+{{acceptance_criteria}}
+{{guidance_section}}
+{{codebase_section}}
+
+CRITICAL: You MUST produce a non-empty patch. If the endpoint or feature
+does not yet exist in the codebase above, add or modify the relevant files.
+An empty patch (0 added, 0 modified, 0 deleted) means you did nothing — that
+is NEVER acceptable for a new story implementation.
+""".strip(),
+    "developer-revise-story": """
+Task: Revise the implementation based on reviewer feedback.
+
+Story: {{title}}
+Description: {{description}}
+Acceptance Criteria:
+{{acceptance_criteria}}
+
+Feedback:
+{{feedback}}
+{{guidance_section}}
+Previous Code:
+{{previous_code}}
+
+IMPORTANT: Your response must include ALL files needed (both existing and new/changed).
+Do not omit files that were already correct — include them in 'modified' if changed,
+or re-include them in 'added' if new.
+""".strip(),
     "developer-git-instructions": """
 You work on the GitHub repository {{owner}}/{{repo_name}}.
 RULE — UPSERT-FIRST: Prefer idempotent tools and do NOT probe before writing. For every file you add or modify, call `create_or_update_file` (or `push_files` for a batch). These tools create the file if it is missing and update it if it already exists, so you do NOT need to call get_file_contents beforehand. For branch creation, call `create_branch`; if it returns 'Reference already exists' (422), treat that as success — the branch is in place, proceed to push. For the pull request, call `create_pull_request`; if a PR from this branch into main already exists, list it and reuse its number.
@@ -53,7 +86,7 @@ Perform these git operations in order:
 2. For every added or modified file, call `create_or_update_file` on that branch (or `push_files` for a single batch commit). Never call get_file_contents first.
 3. Call `create_pull_request` from that branch into main. Tolerate 'already exists'; if an existing PR is found, reuse its number.
 Set branch and pr_number in your response — both must reflect real work in this turn.
-FINAL OUTPUT RULE: After all tool calls are done, your final assistant message MUST contain ONLY a valid JSON CodeIncrement object with this exact shape: {"patch": {"added": {"path/to/file": "full file content", ...}, "modified": {"path/to/file": "full file content", ...}, "deleted": ["path/to/file", ...]}, "branch": "...", "pr_number": ...}. The `patch` field is REQUIRED and must contain the full content of every file you wrote via create_or_update_file or push_files — even though those files were already pushed by the tool, the downstream Reviewer/QA/DevOps read the code from this JSON, not from GitHub. Returning only branch + pr_number without `patch` is INVALID. No prose, no explanations, no reasoning traces, and absolutely no channel tokens like <|start|>, <|channel|>, <|message|>, <|constrain|>, or <|call|>. If you cannot or should not call another tool, do not leak the tool-call syntax into the text — just emit the JSON.
+FINAL OUTPUT RULE: After all tool calls are done, your final assistant message MUST be a valid JSON CodeIncrement with this exact shape: {"patch": {"added": {"path/to/file": "full file content", ...}, "modified": {"path/to/file": "full file content", ...}, "deleted": ["path/to/file", ...]}, "branch": "...", "pr_number": ...}. The `patch` field is REQUIRED and must contain the full content of every file you wrote via create_or_update_file or push_files — even though those files were already pushed by the tool, the downstream Reviewer/QA/DevOps read the code from this JSON, not from GitHub. Returning only branch + pr_number without `patch` is INVALID.
 """.strip(),
     "reviewer-agent-instructions": """
 You are a senior code reviewer in an automated delivery pipeline.
@@ -133,5 +166,46 @@ Approved images:
   node:20-slim, node:18-slim,
   maven:3.9-eclipse-temurin-21-slim, gradle:8-jdk21-alpine,
   golang:1.22-alpine, rust:1.77-slim
+""".strip(),
+    "qa-engineer-review-prompt": """
+Your job is to decide whether this story is ready to deploy.
+You have the code AND the real execution results — use both.
+
+Story: {{title}}
+Description: {{description}}
+Acceptance Criteria:
+{{acceptance_criteria}}
+
+Code:
+{{code}}
+
+Execution Results:
+Tests passed: {{tests_passed}}
+Exit code: {{exit_code}}
+
+{{execution_output}}
+
+Approve if:
+- All acceptance criteria are met based on the code and execution output
+- Tests pass (or no test suite was detected and the code is clearly correct)
+- Smoke tests return 2xx status codes (or no server was detected)
+
+Reject if:
+- Tests failed with real errors (not just missing test files)
+- Smoke tests returned 4xx/5xx for endpoints required by the criteria
+- The code clearly does not implement a required criterion
+
+Do NOT reject for style issues, missing docstrings, or incomplete test
+coverage beyond what the acceptance criteria require.
+""".strip(),
+    "reviewer-review-prompt": """
+Requirements:
+Title: {{title}}
+Description: {{description}}
+Acceptance Criteria:
+{{acceptance_criteria}}
+
+Code:
+{{code}}
 """.strip(),
 }

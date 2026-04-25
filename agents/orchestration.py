@@ -1,7 +1,8 @@
 from agent_framework import Executor, WorkflowContext, handler
 
 from models import Backlog, DeploymentStatus, HitlDecision, UserStory
-from utils import get_workflow_state, log, set_workflow_state
+from utils.logging import log
+from utils.state import get_workflow_state, set_workflow_state
 
 
 class BacklogManager(Executor):
@@ -16,12 +17,10 @@ class BacklogManager(Executor):
     ) -> None:
         state = get_workflow_state(ctx)
 
-        # Initialize backlog if starting
         if isinstance(incoming, Backlog):
             log.info(f"Backlog received: {len(incoming.stories)} stories.")
             state.pending_stories = incoming.stories
 
-        # Reset per-story state on every DeploymentStatus (success or skipped)
         if isinstance(incoming, DeploymentStatus):
             if incoming.status == "SKIPPED":
                 log.warning(f"Story skipped: {incoming.details}")
@@ -46,7 +45,6 @@ class BacklogManager(Executor):
             )
             return
 
-        # Pop next story
         current_story = state.pending_stories.pop(0)
         state.current_story = current_story
 

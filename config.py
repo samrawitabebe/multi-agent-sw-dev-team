@@ -27,10 +27,10 @@ CHECKPOINT_DIR = Path(os.getenv("CHECKPOINT_DIR", str(BASE_DIR / ".checkpoints")
 repo = Repository(str(BASE_DIR / "repo"))
 repo.init_repo()
 
-
-def openai_chat_client() -> OpenAIChatCompletionClient:
-    return OpenAIChatCompletionClient(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+CODER_MODEL = os.getenv("CODER_MODEL", "coder")
 
 
-def openai_coder_client() -> OpenAIChatCompletionClient:
-    return OpenAIChatCompletionClient(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+def openai_client(model: str | None = None) -> OpenAIChatCompletionClient:
+    return OpenAIChatCompletionClient(
+        model=model or OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL
+    )

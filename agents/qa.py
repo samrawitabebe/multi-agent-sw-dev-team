@@ -1,35 +1,31 @@
-import textwrap
-
-from agent_framework import Agent, Executor, WorkflowContext, handler
+from agent_framework import WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
-from config import openai_coder_client, repo
+from agents.base import SdlcExecutor
+from agents.sandbox_planner import SandboxPlanner
+from config import repo
+from hitl.labels import HitlLabel, HitlMixin
 from models import DeploymentStatus, ExecutionResult, HitlDecision, HitlOption, HitlRequest, ReviewResult, WorkflowState
-from sandbox import DockerSandbox, SandboxPlanner
-from utils import (
-    build_patch_context,
-    get_prompt,
-    get_workflow_state,
-    log,
-    set_workflow_state,
-)
+from sandbox import DockerSandbox
+from utils.formatters import build_patch_context
+from utils.logging import log
+from utils.prompts import get_prompt
+from utils.state import get_workflow_state, set_workflow_state
 
 
-class QAEngineer(Executor):
-    def __init__(self, client: OpenAIChatCompletionClient, id: str | None = None):
-        super().__init__(id=id or "QA")
-        self.client = client
-        planner = SandboxPlanner(client=openai_coder_client())
+class QAEngineer(SdlcExecutor, HitlMixin):
+    def __init__(self, client: OpenAIChatCompletionClient, planner: SandboxPlanner, id: str | None = None):
+        super().__init__(client=client, id=id)
         self.sandbox = DockerSandbox(planner=planner)
-        self.agent = Agent(
-            name="QAEngineerAgent",
-            instructions=get_prompt("qa-engineer-agent-instructions"),
-            client=self.client,
-        )
+
+    def _agent_name(self) -> str:
+        return "QAEngineerAgent"
+
+    def _instructions(self) -> str:
+        return get_prompt("qa-engineer-agent-instructions")
 
     @staticmethod
     def _build_snapshot(state: WorkflowState) -> dict[str, str]:
-        """Merge committed codebase with the current patch into a full snapshot."""
         snapshot = dict(repo.read_main_tree())
         patch = state.artifact.patch
         snapshot.update(patch.added)
@@ -46,40 +42,20 @@ class QAEngineer(Executor):
         if not story or not artifact:
             raise ValueError("QA missing required context")
 
-        return textwrap.dedent(f"""
-            Your job is to decide whether this story is ready to deploy.
-            You have the code AND the real execution results — use both.
-
-            Story: {story.title}
-            Description: {story.description}
-            Acceptance Criteria:
-            {chr(10).join(f"- {c}" for c in story.acceptance_criteria)}
-
-            Code:
-            {build_patch_context(artifact)}
-
-            Execution Results:
-            Tests passed: {execution.success}
-            Exit code: {execution.exit_code}
-
-            {execution.output}
-
-            Approve if:
-            - All acceptance criteria are met based on the code and execution output
-            - Tests pass (or no test suite was detected and the code is clearly correct)
-            - Smoke tests return 2xx status codes (or no server was detected)
-
-            Reject if:
-            - Tests failed with real errors (not just missing test files)
-            - Smoke tests returned 4xx/5xx for endpoints required by the criteria
-            - The code clearly does not implement a required criterion
-
-            Do NOT reject for style issues, missing docstrings, or incomplete test
-            coverage beyond what the acceptance criteria require.
-            """).strip()
+        return get_prompt(
+            "qa-engineer-review-prompt",
+            variables={
+                "title": story.title,
+                "description": story.description,
+                "acceptance_criteria": chr(10).join(f"- {c}" for c in story.acceptance_criteria),
+                "code": build_patch_context(artifact),
+                "tests_passed": str(execution.success),
+                "exit_code": str(execution.exit_code),
+                "execution_output": execution.output,
+            },
+        )
 
     async def _run_verdict(self, state: WorkflowState, execution: ExecutionResult) -> ReviewResult:
-        """Ask the LLM for a QA verdict given the code snapshot + execution results."""
         response = await self.agent.run(
             self._build_prompt(state, execution),
             options={
@@ -87,11 +63,11 @@ class QAEngineer(Executor):
                 "temperature": 0.1,
             },
         )
-        if not response.value:
+        result = self._parse(response.value, ReviewResult)
+        if result is None:
             log.error("QA: LLM returned no output.")
             return ReviewResult(is_approved=False, feedback="QA failed to produce a verdict.")
 
-        result = ReviewResult(**response.value) if isinstance(response.value, dict) else response.value
         log.info(f"QA approved: {result.is_approved} — {result.feedback[:100]}")
         return result
 
@@ -127,7 +103,6 @@ class QAEngineer(Executor):
         state.execution_result = execution
         set_workflow_state(ctx, state)
 
-        # HITL gate — partial pass: tests ok but smoke tests failed
         if "(no test suite detected)" not in execution.test_output:
             tests_passed = "passed" in execution.test_output.lower() or execution.success
         else:
@@ -146,10 +121,12 @@ class QAEngineer(Executor):
                         "Smoke output": execution.smoke_output[:500],
                     },
                     options=[
-                        HitlOption(label="Retry", description="Send back to Developer to fix failing endpoints"),
-                        HitlOption(label="Approve", description="Override — approve despite smoke failures"),
-                        HitlOption(label="Reject", description="Reject and send back to Developer"),
-                        HitlOption(label="Abort", description="Stop the workflow"),
+                        HitlOption(
+                            label=HitlLabel.RETRY, description="Send back to Developer to fix failing endpoints"
+                        ),
+                        HitlOption(label=HitlLabel.APPROVE, description="Override — approve despite smoke failures"),
+                        HitlOption(label=HitlLabel.REJECT, description="Reject and send back to Developer"),
+                        HitlOption(label=HitlLabel.ABORT, description="Stop the workflow"),
                     ],
                 )
             )
@@ -162,15 +139,19 @@ class QAEngineer(Executor):
         self, decision: HitlDecision, ctx: WorkflowContext[ReviewResult | DeploymentStatus]
     ) -> None:
         state = get_workflow_state(ctx)
+        story_title = state.current_story.title if state.current_story else "(unknown)"
 
-        if decision.label == "Approve":
+        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="QA"):
+            return
+
+        if decision.label == HitlLabel.APPROVE:
             log.info("QA: human overrode smoke failures — approving.")
             await ctx.send_message(
                 ReviewResult(is_approved=True, feedback="Human override approved despite smoke test failures.")
             )
             return
 
-        if decision.label == "Reject":
+        if decision.label == HitlLabel.REJECT:
             execution = state.execution_result
             await ctx.send_message(
                 ReviewResult(
@@ -180,17 +161,6 @@ class QAEngineer(Executor):
             )
             return
 
-        if decision.label == "Abort":
-            await ctx.send_message(
-                DeploymentStatus(
-                    environment="local",
-                    status="ABORTED",
-                    details="Workflow aborted by human at QA gate.",
-                )
-            )
-            return
-
-        # Retry — bounce back to Developer to fix the failing endpoints
         execution = state.execution_result
         smoke_tail = execution.smoke_output[-500:] if execution else "(no execution output)"
         await ctx.send_message(

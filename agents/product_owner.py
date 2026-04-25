@@ -1,44 +1,32 @@
-from agent_framework import Agent, Executor, WorkflowContext, handler
+from agent_framework import WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
-from config import STANDARDS_PATH
-from memory import ProjectMemory
+from agents.base import SdlcExecutor
+from hitl.labels import HitlLabel, HitlMixin
+from memory.project import ProjectMemory
 from models import Backlog, DeploymentStatus, HitlDecision, HitlOption, HitlRequest
-from utils import get_prompt, get_workflow_state, log, set_workflow_state
+from utils.logging import log
+from utils.prompts import get_prompt
+from utils.state import get_workflow_state, set_workflow_state
 
 _MIN_STORIES = 5
 
 
-class ProductOwner(Executor):
-    def __init__(
-        self,
-        client: OpenAIChatCompletionClient,
-        memory: ProjectMemory,
-        id: str | None = None,
-    ):
-        super().__init__(id=id or "ProductOwner")
-        self.client = client
-        self.memory = memory
-        self._standards = self._load_standards()
-        self.agent = Agent(
-            name="ProductOwnerAgent",
-            instructions=get_prompt(
-                "product-owner-agent-instructions",
-                variables={
-                    "project_constitution": self._standards
-                    or "(no project constitution provided — proceed with best judgement)"
-                },
-            ),
-            client=self.client,
-            context_providers=memory.context_providers_for("ProductOwnerAgent"),
-        )
+class ProductOwner(SdlcExecutor, HitlMixin):
+    def __init__(self, client: OpenAIChatCompletionClient, memory: ProjectMemory, id: str | None = None):
+        super().__init__(client=client, memory=memory, load_standards=True, id=id)
 
-    @staticmethod
-    def _load_standards() -> str:
-        if STANDARDS_PATH.exists():
-            return STANDARDS_PATH.read_text(encoding="utf-8").strip()
-        log.warning("ProductOwner: standards.md not found — proceeding without project constitution.")
-        return ""
+    def _agent_name(self) -> str:
+        return "ProductOwnerAgent"
+
+    def _instructions(self) -> str:
+        return get_prompt(
+            "product-owner-agent-instructions",
+            variables={
+                "project_constitution": self._standards
+                or "(no project constitution provided — proceed with best judgement)"
+            },
+        )
 
     @handler
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog | HitlRequest | DeploymentStatus]) -> None:
@@ -57,17 +45,10 @@ class ProductOwner(Executor):
         state.pending_backlog = None
         set_workflow_state(ctx, state)
 
-        if decision.label == "Abort":
-            await ctx.send_message(
-                DeploymentStatus(
-                    environment="local",
-                    status="ABORTED",
-                    details="Workflow aborted by human at backlog generation.",
-                )
-            )
+        if await self._handle_terminal_hitl(decision, ctx, story_title="", gate_name="ProductOwner"):
             return
 
-        if decision.label == "Regenerate":
+        if decision.label == HitlLabel.REGENERATE:
             log.info("ProductOwner: regenerating backlog on human request.")
             backlog = await self._generate_backlog(
                 f"IMPORTANT: produce at least {_MIN_STORIES} stories.\n\nOriginal goal: {goal}",
@@ -88,9 +69,9 @@ class ProductOwner(Executor):
                 "temperature": temperature,
             },
         )
-        if not response.value:
+        backlog = self._parse(response.value, Backlog)
+        if backlog is None:
             raise ValueError("Failed to generate a valid project backlog.")
-        backlog = Backlog(**response.value) if isinstance(response.value, dict) else response.value
         for i, story in enumerate(backlog.stories):
             story.issue_number = i + 1
         return backlog
@@ -118,9 +99,9 @@ class ProductOwner(Executor):
                     "Goal": goal,
                 },
                 options=[
-                    HitlOption(label="Proceed", description="Accept the backlog as-is and continue"),
-                    HitlOption(label="Regenerate", description="Discard and regenerate the backlog"),
-                    HitlOption(label="Abort", description="Stop the workflow"),
+                    HitlOption(label=HitlLabel.PROCEED, description="Accept the backlog as-is and continue"),
+                    HitlOption(label=HitlLabel.REGENERATE, description="Discard and regenerate the backlog"),
+                    HitlOption(label=HitlLabel.ABORT, description="Stop the workflow"),
                 ],
             )
         )

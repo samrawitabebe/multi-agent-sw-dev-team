@@ -1,14 +1,17 @@
-from agent_framework import Agent, Executor, WorkflowContext, handler
+from agent_framework import WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
-from config import GITHUB_OWNER, STANDARDS_PATH, repo
-from memory import ProjectMemory
+from agents.base import SdlcExecutor
+from config import GITHUB_OWNER, repo
+from hitl.labels import HitlLabel, HitlMixin
+from memory.project import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest, ReviewResult
-from tools.mcp_tools import github_mcp_tool
-from utils import get_prompt, get_workflow_state, log
+from utils.logging import log
+from utils.prompts import get_prompt
+from utils.state import get_workflow_state
 
 
-class DevOps(Executor):
+class DevOps(SdlcExecutor, HitlMixin):
     def __init__(
         self,
         memory: ProjectMemory,
@@ -16,40 +19,30 @@ class DevOps(Executor):
         repo_name: str | None = None,
         id: str | None = None,
     ):
-        super().__init__(id=id or "DevOps")
-        self._memory = memory
         self._repo_name = repo_name
-        self._client = client
-        self._standards = self._load_standards()
-        self._agent: Agent | None = None
-        if client is not None and repo_name:
-            self._agent = Agent(
-                name="DevOpsAgent",
-                instructions=get_prompt(
-                    "devops-agent-instructions",
-                    variables={
-                        "project_constitution": self._standards
-                        or "(no project constitution provided — proceed with best judgement)"
-                    },
-                ),
-                client=client,
-                tools=[github_mcp_tool("devops")],
-                context_providers=memory.context_providers_for("DevOpsAgent"),
-            )
+        super().__init__(client=client, memory=memory, load_standards=True, id=id)
 
-    @staticmethod
-    def _load_standards() -> str:
-        if STANDARDS_PATH.exists():
-            return STANDARDS_PATH.read_text(encoding="utf-8").strip()
-        log.warning("DevOps: standards.md not found — proceeding without project constitution.")
-        return ""
+    def _agent_name(self) -> str:
+        return "DevOpsAgent"
+
+    def _instructions(self) -> str:
+        return get_prompt(
+            "devops-agent-instructions",
+            variables={
+                "project_constitution": self._standards
+                or "(no project constitution provided — proceed with best judgement)"
+            },
+        )
+
+    def _tools(self) -> list | None:
+        if not self._repo_name:
+            return None
+        from tools.mcp_tools import github_mcp_tool
+
+        return [github_mcp_tool("devops")]
 
     @handler
-    async def configure(
-        self,
-        goal: str,
-        ctx: WorkflowContext[str | DeploymentStatus],
-    ) -> None:
+    async def configure(self, goal: str, ctx: WorkflowContext[str | DeploymentStatus]) -> None:
         if not self._repo_name or self._agent is None:
             log.info("DevOps: local mode — skipping configuration, forwarding goal to ProductOwner.")
             await ctx.send_message(goal)
@@ -85,11 +78,7 @@ class DevOps(Executor):
         if not artifact:
             log.error("DevOps: no artifact found in state. Aborting.")
             await ctx.send_message(
-                DeploymentStatus(
-                    environment="local",
-                    status="FAILED",
-                    details="No artifact to deploy.",
-                )
+                DeploymentStatus(environment="local", status="FAILED", details="No artifact to deploy.")
             )
             return
 
@@ -112,10 +101,10 @@ class DevOps(Executor):
                     "Files changed": f"+{len(artifact.patch.added)} added, ~{len(artifact.patch.modified)} modified, -{len(artifact.patch.deleted)} deleted",
                 },
                 options=[
-                    HitlOption(label="Deploy", description="Merge this story to main branch"),
-                    HitlOption(label="Reject", description="Send back to Developer for more work"),
-                    HitlOption(label="Skip", description="Skip this story without deploying"),
-                    HitlOption(label="Abort", description="Stop the workflow entirely"),
+                    HitlOption(label=HitlLabel.DEPLOY, description="Merge this story to main branch"),
+                    HitlOption(label=HitlLabel.REJECT, description="Send back to Developer for more work"),
+                    HitlOption(label=HitlLabel.SKIP, description="Skip this story without deploying"),
+                    HitlOption(label=HitlLabel.ABORT, description="Stop the workflow entirely"),
                 ],
             )
         )
@@ -130,7 +119,10 @@ class DevOps(Executor):
         artifact = state.artifact
         story_title = state.current_story.title if state.current_story else "Unknown"
 
-        if decision.label == "Reject":
+        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="DevOps"):
+            return
+
+        if decision.label == HitlLabel.REJECT:
             log.info("DevOps: human rejected deployment — sending back to Developer.")
             await ctx.send_message(
                 ReviewResult(
@@ -140,34 +132,9 @@ class DevOps(Executor):
             )
             return
 
-        if decision.label == "Skip":
-            await ctx.send_message(
-                DeploymentStatus(
-                    environment="local",
-                    status="SKIPPED",
-                    details=f"Story '{story_title}' skipped by human at deployment gate.",
-                )
-            )
-            return
-
-        if decision.label == "Abort":
-            await ctx.send_message(
-                DeploymentStatus(
-                    environment="local", status="ABORTED", details="Workflow aborted by human at deployment gate."
-                )
-            )
-            return
-
         log.info("Merging verified code into the main branch (local disk)...")
-        repo.create_working_copy()
-        working_tree = repo.read_working_tree()
-        working_tree.update(artifact.patch.added)
-        working_tree.update(artifact.patch.modified)
-        for f in artifact.patch.deleted:
-            working_tree.pop(f, None)
-        repo.reset_working()
-        repo.write_tree(working_tree, repo.working)
-        repo.overwrite_main(repo.read_working_tree())
+        commit_slug = repo.commit(artifact.patch, story_title)
+        log.info(f"DevOps: committed as '{commit_slug}'.")
 
         await self._memory.store(state)
 

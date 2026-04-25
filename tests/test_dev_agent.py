@@ -1,16 +1,17 @@
 import pytest
 from agent_framework import WorkflowBuilder
 
-from config import openai_chat_client
+from agents.developer import Developer
+from config import CODER_MODEL, openai_client
+from memory import ProjectMemory
 from models import CodeIncrement, UserStory
-
-from ..agents import Developer
 
 
 @pytest.mark.asyncio
 async def test_developer_code_generation():
-    client = openai_chat_client()
-    developer = Developer(client=client)
+    client = openai_client(model=CODER_MODEL)
+    memory = ProjectMemory(project_name="test-dev-agent")
+    developer = Developer(client=client, memory=memory)
 
     story = UserStory(
         title="Ping Route",
@@ -21,24 +22,14 @@ async def test_developer_code_generation():
     builder = WorkflowBuilder(start_executor=developer)
     workflow = builder.build()
 
-    print("\nTesting Developer Code Generation")
-    stream = workflow.run(story, stream=True)
-
     found_artifact = False
-    async for event in stream:
-        if event.type == "executor_completed" and event.data:
-            for item in event.data:
-                if isinstance(item, CodeIncrement):
-                    patch = item.patch
-                    assert patch.added or patch.modified, "Developer returned an empty patch"
-                    all_source_code = "\n".join(list(patch.added.values()) + list(patch.modified.values()))
-
-                    assert "def" in all_source_code
-                    assert "FastAPI" in all_source_code or "import" in all_source_code
-
-                    print(
-                        f"[Test Passed]: Dev generated {len(patch.added)} new files and modified {len(patch.modified)} files."
-                    )
-                    found_artifact = True
+    async for event in workflow.run(story, stream=True):
+        if event.type == "executor_completed" and isinstance(event.output, CodeIncrement):
+            patch = event.output.patch
+            assert patch.added or patch.modified, "Developer returned an empty patch"
+            all_source_code = "\n".join(list(patch.added.values()) + list(patch.modified.values()))
+            assert "def" in all_source_code
+            assert "FastAPI" in all_source_code or "import" in all_source_code
+            found_artifact = True
 
     assert found_artifact, "Developer should have produced a CodeIncrement artifact."

@@ -1,42 +1,37 @@
-import textwrap
-
-from agent_framework import Agent, Executor, WorkflowContext, handler
+from agent_framework import WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
-from memory import ProjectMemory
+from agents.base import SdlcExecutor
+from hitl.labels import HitlLabel, HitlMixin
+from memory.project import ProjectMemory
 from models import CodeIncrement, DeploymentStatus, HitlDecision, HitlOption, HitlRequest, ReviewResult
-from utils import (
-    build_patch_context,
-    get_prompt,
-    get_workflow_state,
-    log,
-)
+from utils.formatters import build_patch_context
+from utils.logging import log
+from utils.prompts import get_prompt
+from utils.state import get_workflow_state
 
 
-class Reviewer(Executor):
+class Reviewer(SdlcExecutor, HitlMixin):
     def __init__(self, client: OpenAIChatCompletionClient, memory: ProjectMemory, id: str | None = None):
-        super().__init__(id=id or "Reviewer")
-        self.client = client
-        self.memory = memory
-        self.agent = Agent(
-            name="ReviewerAgent",
-            instructions=get_prompt("reviewer-agent-instructions"),
-            client=self.client,
-            context_providers=memory.context_providers_for("ReviewerAgent"),
-        )
+        super().__init__(client=client, memory=memory, id=id)
+
+    def _agent_name(self) -> str:
+        return "ReviewerAgent"
+
+    def _instructions(self) -> str:
+        return get_prompt("reviewer-agent-instructions")
 
     @staticmethod
-    def build_user_prompt(story, artifact: CodeIncrement | None) -> str:
-        return textwrap.dedent(f"""
-            Requirements:
-            Title: {story.title}
-            Description: {story.description}
-            Acceptance Criteria:
-            {chr(10).join(f"- {c}" for c in story.acceptance_criteria)}
-
-            Code:
-            {build_patch_context(artifact) if artifact else "(no code changes)"}
-            """).strip()
+    def _build_user_prompt(story, artifact: CodeIncrement | None) -> str:
+        return get_prompt(
+            "reviewer-review-prompt",
+            variables={
+                "title": story.title,
+                "description": story.description,
+                "acceptance_criteria": chr(10).join(f"- {c}" for c in story.acceptance_criteria),
+                "code": build_patch_context(artifact) if artifact else "(no code changes)",
+            },
+        )
 
     @handler
     async def review_code(
@@ -51,19 +46,19 @@ class Reviewer(Executor):
             return
 
         response = await self.agent.run(
-            self.build_user_prompt(state.current_story, state.artifact),
+            self._build_user_prompt(state.current_story, state.artifact),
             options={
                 "response_format": {"type": "json_schema", "schema": ReviewResult.model_json_schema()},
                 "temperature": 0.1,
             },
         )
 
-        if not response.value:
+        result = self._parse(response.value, ReviewResult)
+        if result is None:
             log.error("Reviewer failed to produce valid output.")
             await ctx.send_message(ReviewResult(is_approved=False, feedback="Reviewer failed to evaluate code."))
             return
 
-        result: ReviewResult = ReviewResult(**response.value) if isinstance(response.value, dict) else response.value
         log.info(f"Reviewer approved: {result.is_approved}")
 
         if not result.is_approved and state.revision_count >= 2:
@@ -79,10 +74,12 @@ class Reviewer(Executor):
                         "Revisions so far": str(state.revision_count),
                     },
                     options=[
-                        HitlOption(label="Trust reviewer", description="Keep the rejection — send back to Developer"),
-                        HitlOption(label="Override", description="Override rejection — pass this to QA"),
-                        HitlOption(label="Skip", description="Skip this story"),
-                        HitlOption(label="Abort", description="Stop the workflow"),
+                        HitlOption(
+                            label=HitlLabel.TRUST_REVIEWER, description="Keep the rejection — send back to Developer"
+                        ),
+                        HitlOption(label=HitlLabel.OVERRIDE, description="Override rejection — pass this to QA"),
+                        HitlOption(label=HitlLabel.SKIP, description="Skip this story"),
+                        HitlOption(label=HitlLabel.ABORT, description="Stop the workflow"),
                     ],
                 )
             )
@@ -94,31 +91,15 @@ class Reviewer(Executor):
     async def handle_hitl_decision(
         self, decision: HitlDecision, ctx: WorkflowContext[ReviewResult | DeploymentStatus]
     ) -> None:
-        if decision.label == "Override":
+        state = get_workflow_state(ctx)
+        story_title = state.current_story.title if state.current_story else "(unknown)"
+
+        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="Reviewer"):
+            return
+
+        if decision.label == HitlLabel.OVERRIDE:
             log.info("Reviewer: human overrode rejection — passing to QA.")
             await ctx.send_message(ReviewResult(is_approved=True, feedback="Human override."))
-            return
-
-        if decision.label == "Skip":
-            state = get_workflow_state(ctx)
-            story_title = state.current_story.title if state.current_story else "(unknown)"
-            await ctx.send_message(
-                DeploymentStatus(
-                    environment="local",
-                    status="SKIPPED",
-                    details=f"Story '{story_title}' skipped by human at review gate.",
-                )
-            )
-            return
-
-        if decision.label == "Abort":
-            await ctx.send_message(
-                DeploymentStatus(
-                    environment="local",
-                    status="ABORTED",
-                    details="Workflow aborted by human at review gate.",
-                )
-            )
             return
 
         await ctx.send_message(ReviewResult(is_approved=False, feedback="Reviewer rejection confirmed by human."))

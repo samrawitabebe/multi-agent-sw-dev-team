@@ -1,11 +1,4 @@
-"""
-MCP tool factories.
-
-Each agent receives a `MCPStdioTool` wired to GitHub's official MCP server
-(https://github.com/github/github-mcp-server), run as a Docker subprocess
-over stdio. Toolsets are scoped per role via the server's `GITHUB_TOOLSETS`
-env var so the LLM only sees the tools its role actually needs.
-"""
+"""MCP tool factories for GitHub integration."""
 
 import os
 

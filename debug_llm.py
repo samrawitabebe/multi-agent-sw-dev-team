@@ -7,10 +7,9 @@ import asyncio
 import json
 
 import requests
-from agent_framework.openai import OpenAIChatClient
 
 from agents.developer import Developer
-from config import OPENAI_API_KEY, OPENAI_BASE_URL, repo
+from config import CODER_MODEL, OPENAI_API_KEY, OPENAI_BASE_URL, openai_client, repo
 from memory import ProjectMemory
 from models import CodeIncrement, UserStory
 from utils import log
@@ -39,8 +38,6 @@ def check_connectivity():
 
 
 async def memory_client_test():
-    from memory import ProjectMemory
-
     log.info("Testing ProjectMemory client...")
     memory = ProjectMemory(project_name="todo-api-fastapi")
     if not (memory._enabled and memory._client):
@@ -91,7 +88,7 @@ async def memory_client_test():
 
 async def debug_developer_isolation():
     log.info("Developer Isolation Test")
-    client = OpenAIChatClient(model="mini", api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    client = openai_client(model=CODER_MODEL)
     memory = ProjectMemory(project_name="debug-project")
     dev = Developer(client=client, memory=memory)
 
@@ -108,7 +105,6 @@ async def debug_developer_isolation():
     log.info("[2/3] Sending request to Developer agent...")
     start = asyncio.get_event_loop().time()
 
-    # Build a minimal state for the standalone test
     from utils import format_codebase
 
     prompt = (
