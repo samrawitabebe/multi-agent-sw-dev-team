@@ -82,7 +82,7 @@ class Developer(SdlcExecutor, HitlMixin):
 
     def _build_user_prompt(self, message: UserStory | ReviewResult, state: WorkflowState) -> str:
         if isinstance(message, UserStory):
-            story = state.current_story
+            story = state.current_story or message
             return get_prompt(
                 "developer-implement-story",
                 variables={

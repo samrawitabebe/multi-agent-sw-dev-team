@@ -5,6 +5,7 @@ from agents.orchestration import BacklogManager
 from models import Backlog, UserStory
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_backlog_initialization_and_pop():
     dummy_backlog = Backlog(
@@ -20,8 +21,7 @@ async def test_backlog_initialization_and_pop():
 
     story_popped = False
     async for event in workflow.run(dummy_backlog, stream=True):
-        if event.type == "executor_completed" and isinstance(event.output, UserStory):
-            assert event.output.title == "Story 1"
+        if event.type == "executor_completed" and all(isinstance(item, UserStory) for item in event.data):
+            assert event.data[0].title == "Story 1"
             story_popped = True
-
     assert story_popped, "BacklogManager should have popped and emitted Story 1"

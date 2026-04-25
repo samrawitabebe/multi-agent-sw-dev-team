@@ -16,3 +16,17 @@ pip install -e ".[microsoft-agent-framework]" --pre
 ```bash
 pip install -e ".[langgraph]"
 ```
+
+## Testing
+Run all tests:
+```bash
+poetry install
+poetry run pytest
+```
+
+Run test categories:
+```bash
+poetry run pytest -m unit
+poetry run pytest -m integration
+poetry run pytest -m llm
+```

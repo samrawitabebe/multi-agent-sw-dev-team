@@ -20,6 +20,13 @@ def _summarise_tool_args(args: dict) -> str:
     return ", ".join(parts)
 
 
+def _format_event_data(data: object) -> str:
+    text = repr(data)
+    if len(text) > 120:
+        return text[:117] + "..."
+    return text
+
+
 async def run_sdlc_workflow(requirement: str, project_name: str):
     setup_observability()
 
@@ -140,7 +147,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
             if event.type == "executor_started":
                 log.info(f"▶  {event.executor_id}")
             elif event.type == "executor_completed":
-                log.info(f"✓  {event.executor_id} → {type(event.output).__name__}")
+                log.info(f"✓  {event.executor_id} → {_format_event_data(event.data)}")
             elif event.type == "request_info":
                 decision = await terminal_hitl_prompt(event.data)
                 responses[event.request_id] = decision
