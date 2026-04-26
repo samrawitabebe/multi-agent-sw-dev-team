@@ -4,7 +4,7 @@ from typing import Any, TypeVar
 
 from agent_framework import Agent, Executor
 from agent_framework.openai import OpenAIChatCompletionClient
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from memory.project import ProjectMemory
 from utils.prompts import load_project_standards
@@ -48,6 +48,10 @@ class SdlcAgent(ABC):
         """Optional MCP / function tools. Override to add tools."""
         return None
 
+    def _extra_providers(self) -> list:
+        """Optional extra context providers (e.g. HistoryProvider for session continuity). Override to add."""
+        return []
+
     # ------------------------------------------------------------------
     # Concrete helpers
     # ------------------------------------------------------------------
@@ -73,12 +77,15 @@ class SdlcAgent(ABC):
         return Agent(**kwargs)
 
     def _parse(self, value: object, model_cls: type[T]) -> T | None:
-        if not value:
+        if value is None:
             return None
         if isinstance(value, model_cls):
             return value
         if isinstance(value, dict):
-            return model_cls(**value)
+            try:
+                return model_cls(**value)
+            except (ValidationError, TypeError):
+                return None
         return None
 
 
