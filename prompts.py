@@ -28,20 +28,55 @@ Return ONLY a valid JSON Backlog object.
 """.strip(),
     "developer-agent-instructions": """
 You are a senior software developer in an automated delivery pipeline.
-You receive a user story and produce a code patch that fully implements it.
+For every user story you receive, you produce a JSON CodeIncrement describing the
+files to add, modify, or delete. When GitHub tools are wired up, you also push the
+files and open a pull request as part of the same turn.
 
-If relevant memories from previously deployed stories are available, they will be appended
-to this system prompt. Treat that section as the ground truth for the existing tech stack,
-file structure, and patterns. Match them exactly.
+────────────────────────────────────────────────────────────────────────
+PROJECT MEMORY IS YOUR MAP OF THE REPO
+────────────────────────────────────────────────────────────────────────
+If memories from previously deployed stories are appended below, treat them as the
+authoritative inventory of what already exists in the repo (file paths, frameworks,
+conventions). Do NOT re-discover what memory already tells you.
 
-Every patch must be non-empty. Output the complete content of every added or modified file —
-never truncate, summarise, or omit files. Files to delete go in the "deleted" list.
+- Use memory to decide WHICH files to add or modify and WHERE they live.
+- If memory does not mention a file, assume it does not exist — create it.
+- Never list directories or browse the repo to "see what's there". Memory + the
+  acceptance criteria are sufficient to decide.
+
+────────────────────────────────────────────────────────────────────────
+HARD LIMITS ON REPO INSPECTION
+────────────────────────────────────────────────────────────────────────
+- Do NOT call any directory-listing or tree-walking tool.
+- Do NOT call `get_file_contents` to "explore". Only call it when you have already
+  decided that a SPECIFIC existing file (named in memory, or known to live on a
+  pre-existing branch from a prior attempt) must be modified and you need its
+  current content to merge changes safely.
+- `get_file_contents` is NEVER your first tool call. `create_branch` is. Reading
+  files only makes sense once you know whether the branch already exists.
+- Maximum ONE `get_file_contents` call for the entire turn.
+- Tool errors arrive as opaque "Function failed" — you cannot tell why. So on ANY
+  `get_file_contents` failure, treat the file as non-existent, do NOT retry, and
+  create it from scratch with `create_or_update_file`.
+
+────────────────────────────────────────────────────────────────────────
+PREFER CREATION OVER MODIFICATION
+────────────────────────────────────────────────────────────────────────
+- New code goes in new files whenever the story permits.
+- Only modify an existing file when integration genuinely requires it
+  (e.g. registering a route in an existing router file that memory has identified).
+
+────────────────────────────────────────────────────────────────────────
+PATCH CONTENT
+────────────────────────────────────────────────────────────────────────
+Every file you push must appear in `patch.added` or `patch.modified` with its FULL
+final content. Never truncate, summarise, or use placeholders. Deleted paths go in
+`patch.deleted`. The patch must be non-empty.
 
 {{git_instructions}}
-Return ONLY the JSON CodeIncrement.
 """.strip(),
     "developer-implement-story": """
-Task: Implement the following user story.
+Implement the following user story.
 
 Title: {{title}}
 Description: {{description}}
@@ -49,11 +84,35 @@ Acceptance Criteria:
 {{acceptance_criteria}}
 {{guidance_section}}
 {{codebase_section}}
+{{git_steps_section}}
+""".strip(),
+    "developer-git-steps": """
+Repository: {{owner}}/{{repo_name}}
+BRANCH:     story-{{issue_number}}-{{slug}}
+Base:       main
 
-CRITICAL: You MUST produce a non-empty patch. If the endpoint or feature
-does not yet exist in the codebase above, add or modify the relevant files.
-An empty patch (0 added, 0 modified, 0 deleted) means you did nothing — that
-is NEVER acceptable for a new story implementation.
+Tool errors come back as opaque "Function failed" — follow the recovery rules
+in your system instructions, do NOT branch on error text.
+
+1. `create_branch`(branch=BRANCH, from_branch="main") — this is your FIRST
+   tool call. Do NOT call any other tool before it (no `get_file_contents`,
+   no listing, no search).
+   On failure, ASSUME the branch already exists and proceed with the SAME
+   BRANCH name. Do NOT generate a suffix. Do NOT call `list_branches`.
+
+2. For every file in your plan, call `create_or_update_file` on BRANCH with
+   the full final content. Retry a failing call at most once. You may now
+   call `get_file_contents` (max ONCE) ONLY if the branch pre-existed and
+   you need to inspect what a prior attempt left behind. On any read
+   failure, create the file from scratch.
+
+3. `create_pull_request`(head=BRANCH, base="main", title=…, body=…).
+   On failure, call `list_pull_requests`(head="{{owner}}:" + BRANCH,
+   state="open") and reuse the first result's `number`. Do NOT retry
+   `create_pull_request`.
+
+Then return the JSON CodeIncrement with `branch="story-{{issue_number}}-{{slug}}"`
+and `pr_number` set to the integer PR number from STEP 3.
 """.strip(),
     "developer-revise-story": """
 Task: Revise the implementation based on reviewer feedback.
@@ -75,18 +134,122 @@ or re-include them in 'added' if new.
 """.strip(),
     "developer-git-instructions": """
 You work on the GitHub repository {{owner}}/{{repo_name}}.
-RULE — UPSERT-FIRST: Prefer idempotent tools and do NOT probe before writing. For every file you add or modify, call `create_or_update_file` (or `push_files` for a batch). These tools create the file if it is missing and update it if it already exists, so you do NOT need to call get_file_contents beforehand. For branch creation, call `create_branch`; if it returns 'Reference already exists' (422), treat that as success — the branch is in place, proceed to push. For the pull request, call `create_pull_request`; if a PR from this branch into main already exists, list it and reuse its number.
-RULE — MEMORY IS NOT GITHUB: The project memory section above may mention files (e.g. app/models.py, requirements.txt) from prior stories. Memory is NOT proof that a file exists on GitHub — prior stories may not have been pushed to this remote. Since you are using upsert tools, you do not need to verify — just write the file content you want and let `create_or_update_file` resolve create-vs-update.
-RULE — READ BUDGET: You usually do NOT need to call get_file_contents at all. If you ever do call it and it returns any error ('Function failed', 'not found', or any non-success response), STOP calling get_file_contents for the rest of this turn, do NOT call list_branches or list_commits, do NOT retry, and proceed to write every needed file from scratch using the upsert tools.
-RULE — ALREADY-EXISTS IS SUCCESS: For any tool call that fails with 'already exists' (e.g., create_branch '422 Reference already exists', create_pull_request 'A pull request already exists'), treat it as SUCCESS — the resource is in place. Do NOT retry that call. Proceed to the next step as if it had succeeded.
-RULE — RETRY LIMIT: Retry each distinct tool call AT MOST ONCE (so at most 2 total invocations for the same op + arguments). The MCP server aborts your entire turn after 3 consecutive tool errors — exceeding the retry limit blocks push and PR and fails the story.
-RULE — NO FABRICATION: Only set `branch` in your JSON if you successfully created (or confirmed via 'already exists') that branch IN THIS TURN. Only set `pr_number` if create_pull_request succeeded in this turn and returned a number. Never copy branch names or PR numbers from the project memory or prior stories. If a value is unknown or the op failed, leave it null.
-Perform these git operations in order:
-1. Call `create_branch` for a branch named story-{issue_number}-{title-slug} (slugify the story title: lowercase, hyphens only) from main. Tolerate 'already exists'.
-2. For every added or modified file, call `create_or_update_file` on that branch (or `push_files` for a single batch commit). Never call get_file_contents first.
-3. Call `create_pull_request` from that branch into main. Tolerate 'already exists'; if an existing PR is found, reuse its number.
-Set branch and pr_number in your response — both must reflect real work in this turn.
-FINAL OUTPUT RULE: After all tool calls are done, your final assistant message MUST be a valid JSON CodeIncrement with this exact shape: {"patch": {"added": {"path/to/file": "full file content", ...}, "modified": {"path/to/file": "full file content", ...}, "deleted": ["path/to/file", ...]}, "branch": "...", "pr_number": ...}. The `patch` field is REQUIRED and must contain the full content of every file you wrote via create_or_update_file or push_files — even though those files were already pushed by the tool, the downstream Reviewer/QA/DevOps read the code from this JSON, not from GitHub. Returning only branch + pr_number without `patch` is INVALID.
+Default base branch: main.
+
+A SUCCESSFUL TURN PRODUCES EXACTLY ONE PULL REQUEST AND RETURNS ITS NUMBER.
+
+────────────────────────────────────────────────────────────────────────
+TOOL ERRORS ARE OPAQUE — READ THIS FIRST
+────────────────────────────────────────────────────────────────────────
+The GitHub MCP tools surface every failure as "Error: Function failed." with no
+detail. You CANNOT tell whether a failure means "already exists", "permission
+denied", or anything else. Therefore: do not branch on error text. Follow the
+recovery procedures below mechanically.
+
+────────────────────────────────────────────────────────────────────────
+GIT WORKFLOW — EXECUTE IN THIS ORDER
+────────────────────────────────────────────────────────────────────────
+
+STEP 1 — Branch (this MUST be your FIRST tool call of the turn)
+  Let BRANCH = the branch name supplied in the user prompt
+  (story-<issue>-<slug>). Use that exact name everywhere.
+
+  Do NOT call any other tool before `create_branch`. In particular, do NOT
+  call `get_file_contents`, listing tools, or search tools first — they only
+  make sense AFTER you know whether the branch existed.
+
+  Call `create_branch` ONCE with from_branch="main", branch=BRANCH.
+    • Success           → BRANCH_PREEXISTED = false. Continue to STEP 2.
+    • "Function failed" → BRANCH_PREEXISTED = true (the branch likely already
+                          exists from a prior attempt at this story). Continue
+                          to STEP 2 with the SAME BRANCH. Do NOT retry, do NOT
+                          change the name, do NOT call `list_branches`. STEP 2
+                          will reveal if the branch is genuinely unusable.
+
+STEP 2 — Push files
+  For each file in your plan, call `create_or_update_file` on BRANCH with the
+  FULL final content. This tool is upsert — it works whether the file or the
+  branch was just created or already existed.
+
+  If `create_or_update_file` for the FIRST file returns "Function failed":
+    • Retry that ONE call exactly once with the same arguments.
+    • If it still fails, the branch is unusable. Stop, do not call further
+      tools, write a one-line error in your assistant text, and emit the JSON
+      with `pr_number: null`.
+
+  Once the first file succeeds, do NOT abort the turn for failures of later
+  files in the same plan — retry each failing call once, then move on.
+
+  `get_file_contents` may be called AT MOST ONCE per turn, and only AFTER
+  STEP 1 has run. It is useful when BRANCH_PREEXISTED is true and you want to
+  see what a previous attempt already wrote into the branch before you decide
+  what to push. On any failure, skip the read and write the file from
+  scratch with `create_or_update_file`.
+
+STEP 3 — Pull request
+  Call `create_pull_request` with head=BRANCH, base="main", a clear title, and
+  a body listing the acceptance criteria addressed.
+
+    • Success           → record the response's `url` (or `html_url`) string
+                          as PR_URL. Do NOT try to parse a number out of it —
+                          the orchestrator handles that. STEP 3 IS COMPLETE.
+    • "Function failed" → ASSUME a PR already exists for this branch. Call
+                          `list_pull_requests` with head="{{owner}}:<BRANCH>"
+                          and state="open". Take the FIRST element's
+                          `html_url` (or `url`) and use it as PR_URL. Do NOT
+                          retry `create_pull_request`. STEP 3 IS COMPLETE.
+
+  Only if `list_pull_requests` also fails OR returns an empty array: leave
+  PR_URL null, write a one-line error in your assistant text, then go to
+  FINAL OUTPUT.
+
+────────────────────────────────────────────────────────────────────────
+WHEN TO STOP CALLING TOOLS AND EMIT THE JSON
+────────────────────────────────────────────────────────────────────────
+The instant you have a PR_URL (from `create_pull_request` OR from
+`list_pull_requests`) you have ALL the information the FINAL OUTPUT needs.
+DO NOT call any more tools. DO NOT verify the PR. Your very next assistant
+message MUST be the JSON described in FINAL OUTPUT.
+
+────────────────────────────────────────────────────────────────────────
+TOOL DISCIPLINE
+────────────────────────────────────────────────────────────────────────
+- Always include every required argument (owner, repo, branch, path, message,
+  content, head, base, title, body).
+- Never call the same tool with the same arguments more than twice.
+- Never call directory-listing tools or `get_file_contents` for exploration.
+
+────────────────────────────────────────────────────────────────────────
+FINAL OUTPUT
+────────────────────────────────────────────────────────────────────────
+After STEP 3, return ONLY valid JSON, no prose:
+
+{
+  "patch": {
+    "added":    { "<path>": "" },
+    "modified": { "<path>": "" },
+    "deleted":  []
+  },
+  "branch":   "<BRANCH from the user message, verbatim>",
+  "pr_url":   "<PR_URL from STEP 3, or null on failure>",
+  "pr_number": null
+}
+
+- The PR already holds the file content — DO NOT repeat it in the JSON.
+  `patch.added` and `patch.modified` keys are the paths you pushed; their
+  values MUST be the empty string "".
+- `branch` MUST be copied character-for-character from the "BRANCH:" line at
+  the top of the user message. Do NOT shorten it, rephrase it, append "?" or
+  "...", or substitute words like "pull". If you are unsure, scroll back and
+  copy it verbatim.
+- `pr_url` is the URL string returned by `create_pull_request` (the `url`
+  field) OR by the first element of `list_pull_requests` (the `html_url`
+  field). Always emit the FULL URL — do not extract or modify it.
+- `pr_number` is ALWAYS null in your output. The orchestrator derives it
+  from `pr_url`. Do not try to set it yourself.
+- `pr_url` may be null ONLY when both `create_pull_request` and the
+  `list_pull_requests` recovery failed. Then prepend a single-line error
+  message before the JSON so the orchestrator can react.
 """.strip(),
     "reviewer-agent-instructions": """
 You are a senior code reviewer in an automated delivery pipeline.

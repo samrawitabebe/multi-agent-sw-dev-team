@@ -1,7 +1,10 @@
 import asyncio
+import re
+from typing import Any
 
-from agent_framework import ChatOptions, WorkflowContext, handler
+from agent_framework import AgentSession, ChatOptions, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
+from pydantic import ValidationError
 
 from agents.base import SdlcExecutor
 from config import GITHUB_OWNER, repo
@@ -21,13 +24,6 @@ from utils.formatters import build_patch_context, format_acceptance_criteria, fo
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
-
-_RECOVERY_HINT = (
-    "IMPORTANT: Your previous response did not produce a valid JSON CodeIncrement. "
-    "Do NOT call any tools in this recovery step. Output ONLY the JSON "
-    "CodeIncrement now. Set `branch` to null and `pr_number` to null — their "
-    "real values cannot be verified from this step."
-)
 
 
 class Developer(SdlcExecutor, HitlMixin):
@@ -70,6 +66,26 @@ class Developer(SdlcExecutor, HitlMixin):
             f"{format_codebase(repo.read_main_tree())}"
         )
 
+    @staticmethod
+    def _slugify(title: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+    def _expected_branch(self, story: UserStory) -> str:
+        return f"story-{story.issue_number or 0}-{self._slugify(story.title)}"
+
+    def _git_steps_section(self, story: UserStory) -> str:
+        if not self._repo_name:
+            return ""
+        return get_prompt(
+            "developer-git-steps",
+            variables={
+                "owner": GITHUB_OWNER,
+                "repo_name": self._repo_name,
+                "issue_number": str(story.issue_number or 0),
+                "slug": self._slugify(story.title),
+            },
+        )
+
     def _log_patch(self, artifact: CodeIncrement, label: str = "patch") -> None:
         log.info(
             f"Developer: {label} ready — "
@@ -91,6 +107,7 @@ class Developer(SdlcExecutor, HitlMixin):
                     "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
                     "guidance_section": self._guidance_section(state),
                     "codebase_section": self._codebase_section(),
+                    "git_steps_section": self._git_steps_section(story),
                 },
             )
         if isinstance(message, ReviewResult):
@@ -111,44 +128,55 @@ class Developer(SdlcExecutor, HitlMixin):
             )
         raise ValueError(f"Developer: unsupported message type: {type(message)}")
 
-    async def _run_with_recovery(self, prompt: str, options: ChatOptions[None]) -> CodeIncrement:
-        response = await self.agent.run(prompt, options=options)
-        artifact = self._parse(response.value, CodeIncrement)
-        if artifact is not None:
-            return artifact
+    async def _run_agent(self, prompt: str, story: UserStory | None) -> CodeIncrement:
+        if self._repo_name:
+            if story is None:
+                raise ValueError("Developer: integrated mode requires a story.")
+            return await self._run_integrated(prompt, self._expected_branch(story))
+        return await self._run_local(prompt)
 
-        log.warning("Developer: primary output empty — attempting recovery.")
-        recovery = await self.agent.run(f"{prompt}\n\n{_RECOVERY_HINT}", options=options)
-        artifact = self._parse(recovery.value, CodeIncrement)
-
-        if artifact is None:
-            raise ValueError("Developer: LLM returned no valid CodeIncrement after recovery.")
-
-        if self._repo_name and not artifact.pr_number:
-            raise ValueError(
-                "Developer: integrated mode produced no PR number after recovery — "
-                "tool calls did not complete. Check GitHub MCP connectivity."
-            )
-        return artifact
-
-    async def _run_agent(self, prompt: str) -> CodeIncrement:
-        options: ChatOptions[None] = {
-            "response_format": {"type": "json_schema", "schema": CodeIncrement.model_json_schema()}
-        }
+    async def _run_local(self, prompt: str) -> CodeIncrement:
+        options: ChatOptions[CodeIncrement] = {"response_format": CodeIncrement}
         try:
-            if self._repo_name:
-                async with self.agent:
-                    return await self._run_with_recovery(prompt, options)
-
             response = await asyncio.wait_for(self.agent.run(prompt, options=options), timeout=150.0)
         except asyncio.TimeoutError:
             log.error("Developer: LLM timed out.")
             raise
-
         artifact = self._parse(response.value, CodeIncrement)
         if artifact is None:
             raise ValueError("Developer: LLM returned no valid CodeIncrement.")
         return artifact
+
+    async def _run_integrated(self, prompt: str, expected_branch: str) -> CodeIncrement:
+        async with self.agent:
+            response = await self.agent.run(prompt, session=AgentSession())
+
+        text = self._last_assistant_text(response)
+        if not text:
+            raise ValueError("Developer: LLM returned no assistant text.")
+        try:
+            artifact = CodeIncrement.model_validate_json(self._strip_fence(text))
+        except ValidationError as e:
+            raise ValueError(f"Developer: invalid CodeIncrement: {e}") from e
+
+        artifact.branch = expected_branch
+        if not artifact.pr_url:
+            raise ValueError("Developer: LLM did not return a pr_url.")
+        return artifact
+
+    @staticmethod
+    def _last_assistant_text(response: Any) -> str | None:
+        for msg in reversed(getattr(response, "messages", []) or []):
+            if getattr(msg, "role", None) == "assistant":
+                text = (getattr(msg, "text", "") or "").strip()
+                if text:
+                    return text
+        return None
+
+    @staticmethod
+    def _strip_fence(text: str) -> str:
+        fence = re.match(r"```(?:json)?\s*(\{.*\})\s*```", text.strip(), re.DOTALL)
+        return fence.group(1) if fence else text
 
     @handler
     async def develop(
@@ -193,7 +221,8 @@ class Developer(SdlcExecutor, HitlMixin):
 
             log.info(f"Developer: revising code (revision {state.revision_count}): {message.feedback[:120]}...")
 
-        artifact = await self._run_agent(self._build_user_prompt(message, state))
+        story = state.current_story or (message if isinstance(message, UserStory) else None)
+        artifact = await self._run_agent(self._build_user_prompt(message, state), story)
 
         self._log_patch(artifact)
 
@@ -229,7 +258,7 @@ class Developer(SdlcExecutor, HitlMixin):
 
         set_workflow_state(ctx, state)
 
-        artifact = await self._run_agent(self._build_user_prompt(state.current_story, state))
+        artifact = await self._run_agent(self._build_user_prompt(state.current_story, state), state.current_story)
 
         self._log_patch(artifact, label="retry patch")
 

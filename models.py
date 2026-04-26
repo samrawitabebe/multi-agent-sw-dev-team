@@ -1,3 +1,5 @@
+import re
+
 from pydantic import BaseModel, Field
 
 
@@ -21,7 +23,14 @@ class PatchSet(BaseModel):
 class CodeIncrement(BaseModel):
     patch: PatchSet
     branch: str | None = None
-    pr_number: int | None = None
+    pr_url: str | None = None
+
+    @property
+    def pr_number(self) -> int | None:
+        if not self.pr_url:
+            return None
+        match = re.search(r"/pull/(\d+)", self.pr_url)
+        return int(match.group(1)) if match else None
 
 
 class ReviewResult(BaseModel):
