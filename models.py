@@ -94,4 +94,4 @@ class WorkflowState(BaseModel):
     max_revisions: int = 3
     human_guidance: str | None = None
     hitl_decisions: list[HitlDecision] = Field(default_factory=list)
-    pr_number: int | None = None
+    pr_url: str | None = None

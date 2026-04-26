@@ -1,18 +1,36 @@
-from agent_framework import WorkflowContext, handler
+from agent_framework import AgentSession, ChatOptions, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
+from pydantic import ValidationError
 
 from agents.base import SdlcExecutor
+from config import GITHUB_OWNER
 from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
-from models import CodeIncrement, DeploymentStatus, HitlDecision, HitlOption, HitlRequest, ReviewResult
-from utils.formatters import build_patch_context
+from models import (
+    CodeIncrement,
+    DeploymentStatus,
+    HitlDecision,
+    HitlOption,
+    HitlRequest,
+    ReviewResult,
+    UserStory,
+)
+from utils.formatters import build_patch_context, format_acceptance_criteria
+from utils.llm_output import last_assistant_text, strip_fence
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state
 
 
 class Reviewer(SdlcExecutor, HitlMixin):
-    def __init__(self, client: OpenAIChatCompletionClient, memory: ProjectMemory, id: str | None = None):
+    def __init__(
+        self,
+        client: OpenAIChatCompletionClient,
+        memory: ProjectMemory,
+        repo_name: str | None = None,
+        id: str | None = None,
+    ):
+        self._repo_name = repo_name
         super().__init__(client=client, memory=memory, id=id)
 
     def _agent_name(self) -> str:
@@ -21,17 +39,12 @@ class Reviewer(SdlcExecutor, HitlMixin):
     def _instructions(self) -> str:
         return get_prompt("reviewer-agent-instructions")
 
-    @staticmethod
-    def _build_user_prompt(story, artifact: CodeIncrement | None) -> str:
-        return get_prompt(
-            "reviewer-review-prompt",
-            variables={
-                "title": story.title,
-                "description": story.description,
-                "acceptance_criteria": chr(10).join(f"- {c}" for c in story.acceptance_criteria),
-                "code": build_patch_context(artifact) if artifact else "(no code changes)",
-            },
-        )
+    def _tools(self) -> list | None:
+        if not self._repo_name:
+            return None
+        from tools.mcp_tools import github_mcp_tool
+
+        return [github_mcp_tool("reviewer")]
 
     @handler
     async def review_code(
@@ -45,15 +58,11 @@ class Reviewer(SdlcExecutor, HitlMixin):
             await ctx.send_message(ReviewResult(is_approved=False, feedback="Missing requirement context."))
             return
 
-        response = await self.agent.run(
-            self._build_user_prompt(state.current_story, state.artifact),
-            options={
-                "response_format": {"type": "json_schema", "schema": ReviewResult.model_json_schema()},
-                "temperature": 0.1,
-            },
-        )
+        if self._repo_name:
+            result = await self._run_integrated(state.current_story, code)
+        else:
+            result = await self._run_local(state.current_story, state.artifact)
 
-        result = self._parse(response.value, ReviewResult)
         if result is None:
             log.error("Reviewer failed to produce valid output.")
             await ctx.send_message(ReviewResult(is_approved=False, feedback="Reviewer failed to evaluate code."))
@@ -86,6 +95,51 @@ class Reviewer(SdlcExecutor, HitlMixin):
             return
 
         await ctx.send_message(result)
+
+    async def _run_local(self, story: UserStory, artifact: CodeIncrement | None) -> ReviewResult | None:
+        prompt = get_prompt(
+            "reviewer-review-prompt",
+            variables={
+                "title": story.title,
+                "description": story.description,
+                "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
+                "code": build_patch_context(artifact) if artifact else "(no code changes)",
+            },
+        )
+        options: ChatOptions[ReviewResult] = {
+            "response_format": ReviewResult,
+            "temperature": 0.1,
+        }
+        response = await self.agent.run(prompt, options=options)
+        return self._parse(response.value, ReviewResult)
+
+    async def _run_integrated(self, story: UserStory, artifact: CodeIncrement) -> ReviewResult | None:
+        if not artifact.pr_number:
+            log.error(f"Reviewer: integrated mode requires a pr_url (got {artifact.pr_url!r}).")
+            return None
+
+        prompt = get_prompt(
+            "reviewer-review-pr-prompt",
+            variables={
+                "owner": GITHUB_OWNER,
+                "repo_name": self._repo_name,
+                "pr_number": str(artifact.pr_number),
+                "title": story.title,
+                "description": story.description,
+                "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
+            },
+        )
+        async with self.agent:
+            response = await self.agent.run(prompt, session=AgentSession())
+
+        text = last_assistant_text(response)
+        if not text:
+            return None
+        try:
+            return ReviewResult.model_validate_json(strip_fence(text))
+        except ValidationError as e:
+            log.error(f"Reviewer: invalid ReviewResult: {e}")
+            return None
 
     @handler
     async def handle_hitl_decision(

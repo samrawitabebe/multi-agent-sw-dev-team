@@ -57,7 +57,7 @@ HARD LIMITS ON REPO INSPECTION
 - Maximum ONE `get_file_contents` call for the entire turn.
 - Tool errors arrive as opaque "Function failed" — you cannot tell why. So on ANY
   `get_file_contents` failure, treat the file as non-existent, do NOT retry, and
-  create it from scratch with `create_or_update_file`.
+  push it from scratch with `push_files`.
 
 ────────────────────────────────────────────────────────────────────────
 PREFER CREATION OVER MODIFICATION
@@ -100,19 +100,21 @@ in your system instructions, do NOT branch on error text.
    On failure, ASSUME the branch already exists and proceed with the SAME
    BRANCH name. Do NOT generate a suffix. Do NOT call `list_branches`.
 
-2. For every file in your plan, call `create_or_update_file` on BRANCH with
-   the full final content. Retry a failing call at most once. You may now
-   call `get_file_contents` (max ONCE) ONLY if the branch pre-existed and
-   you need to inspect what a prior attempt left behind. On any read
-   failure, create the file from scratch.
+2. `push_files`(branch=BRANCH, message=<commit message>, files=[{path, content}, ...])
+   in ONE call with every file you are adding or modifying. `push_files`
+   handles existing files automatically — no SHA, no preflight read.
+   Do NOT use `create_or_update_file` (it requires a SHA on update and
+   will fail on pre-existing branches).
+   You may call `get_file_contents` (max ONCE) ONLY if the branch
+   pre-existed and you need to inspect what a prior attempt left behind.
 
 3. `create_pull_request`(head=BRANCH, base="main", title=…, body=…).
    On failure, call `list_pull_requests`(head="{{owner}}:" + BRANCH,
-   state="open") and reuse the first result's `number`. Do NOT retry
+   state="open") and reuse the first result's `html_url`. Do NOT retry
    `create_pull_request`.
 
 Then return the JSON CodeIncrement with `branch="story-{{issue_number}}-{{slug}}"`
-and `pr_number` set to the integer PR number from STEP 3.
+and `pr_url` set to the URL string from STEP 3.
 """.strip(),
     "developer-revise-story": """
 Task: Revise the implementation based on reviewer feedback.
@@ -167,24 +169,23 @@ STEP 1 — Branch (this MUST be your FIRST tool call of the turn)
                           will reveal if the branch is genuinely unusable.
 
 STEP 2 — Push files
-  For each file in your plan, call `create_or_update_file` on BRANCH with the
-  FULL final content. This tool is upsert — it works whether the file or the
-  branch was just created or already existed.
+  Call `push_files` ONCE with branch=BRANCH, a single commit message, and
+  the COMPLETE list of files you are adding or modifying:
+      files=[{"path": "<path>", "content": "<full final content>"}, ...]
 
-  If `create_or_update_file` for the FIRST file returns "Function failed":
-    • Retry that ONE call exactly once with the same arguments.
-    • If it still fails, the branch is unusable. Stop, do not call further
-      tools, write a one-line error in your assistant text, and emit the JSON
-      with `pr_number: null`.
+  `push_files` builds a git tree server-side, so it works whether the files
+  exist on the branch or not — no per-file SHA, no `get_file_contents`
+  preflight. Do NOT use `create_or_update_file`; it requires a SHA when the
+  file already exists and will fail on revisions or pre-existing branches.
 
-  Once the first file succeeds, do NOT abort the turn for failures of later
-  files in the same plan — retry each failing call once, then move on.
+  If `push_files` returns "Function failed", retry ONCE with the same args.
+  If it still fails, the branch is unusable. Stop, do not call further
+  tools, write a one-line error, and emit the JSON with `pr_url: null`.
 
   `get_file_contents` may be called AT MOST ONCE per turn, and only AFTER
-  STEP 1 has run. It is useful when BRANCH_PREEXISTED is true and you want to
-  see what a previous attempt already wrote into the branch before you decide
-  what to push. On any failure, skip the read and write the file from
-  scratch with `create_or_update_file`.
+  STEP 1, when BRANCH_PREEXISTED is true and you need to see what a previous
+  attempt already wrote into the branch before you decide what to push. On
+  any failure, skip the read and proceed with `push_files`.
 
 STEP 3 — Pull request
   Call `create_pull_request` with head=BRANCH, base="main", a clear title, and
@@ -230,9 +231,8 @@ After STEP 3, return ONLY valid JSON, no prose:
     "modified": { "<path>": "" },
     "deleted":  []
   },
-  "branch":   "<BRANCH from the user message, verbatim>",
-  "pr_url":   "<PR_URL from STEP 3, or null on failure>",
-  "pr_number": null
+  "branch": "<BRANCH from the user message, verbatim>",
+  "pr_url": "<PR_URL from STEP 3, or null on failure>"
 }
 
 - The PR already holds the file content — DO NOT repeat it in the JSON.
@@ -245,8 +245,6 @@ After STEP 3, return ONLY valid JSON, no prose:
 - `pr_url` is the URL string returned by `create_pull_request` (the `url`
   field) OR by the first element of `list_pull_requests` (the `html_url`
   field). Always emit the FULL URL — do not extract or modify it.
-- `pr_number` is ALWAYS null in your output. The orchestrator derives it
-  from `pr_url`. Do not try to set it yourself.
 - `pr_url` may be null ONLY when both `create_pull_request` and the
   `list_pull_requests` recovery failed. Then prepend a single-line error
   message before the JSON so the orchestrator can react.
@@ -370,5 +368,46 @@ Acceptance Criteria:
 
 Code:
 {{code}}
+""".strip(),
+    "reviewer-review-pr-prompt": """
+Review pull request #{{pr_number}} on {{owner}}/{{repo_name}}. Decide whether
+the PR satisfies the user story's acceptance criteria. Post your decision and
+feedback as a GitHub review on the PR — the developer reads feedback from
+there, not from your final JSON.
+
+Story: {{title}}
+Description: {{description}}
+Acceptance Criteria:
+{{acceptance_criteria}}
+
+Steps:
+
+1. Fetch the changed files: `pull_request_read` with method="get_files",
+   owner="{{owner}}", repo="{{repo_name}}", pullNumber={{pr_number}}.
+
+2. Decide:
+   - Approve if every acceptance criterion is implemented and the change
+     does not break existing functionality.
+   - Request changes otherwise. State which criterion is unmet or what
+     would break.
+
+3. Post the review: `pull_request_review_write` with method="create",
+   owner="{{owner}}", repo="{{repo_name}}", pullNumber={{pr_number}},
+   body=<your feedback>, event="COMMENT".
+
+   ALWAYS use event="COMMENT". GitHub forbids both APPROVE and REQUEST_CHANGES
+   on your own PR via this API token. Your verdict is signalled by the JSON
+   below (is_approved) and by whether you merge in step 4 — not by the event.
+   Make the verdict explicit in the body, e.g. start with "APPROVED:" or
+   "CHANGES REQUESTED:" so the developer can read it on the PR.
+
+4. If approving, merge the PR: `merge_pull_request` with owner="{{owner}}",
+   repo="{{repo_name}}", pullNumber={{pr_number}}, merge_method="squash".
+   Skip this step entirely if requesting changes.
+
+5. Output ONLY this JSON object as your final assistant message — no prose,
+   no markdown fences, no thinking text:
+   {"is_approved": <true if approving, false if requesting changes>,
+    "feedback": "<one-sentence summary; full feedback is on the PR>"}
 """.strip(),
 }

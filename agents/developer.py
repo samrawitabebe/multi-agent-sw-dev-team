@@ -1,6 +1,5 @@
 import asyncio
 import re
-from typing import Any
 
 from agent_framework import AgentSession, ChatOptions, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
@@ -21,6 +20,7 @@ from models import (
     WorkflowState,
 )
 from utils.formatters import build_patch_context, format_acceptance_criteria, format_codebase
+from utils.llm_output import last_assistant_text, strip_fence
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
@@ -93,8 +93,8 @@ class Developer(SdlcExecutor, HitlMixin):
             f"~{len(artifact.patch.modified)} modified, "
             f"-{len(artifact.patch.deleted)} deleted"
         )
-        if artifact.pr_number:
-            log.info(f"Developer: PR #{artifact.pr_number} opened on branch '{artifact.branch}'")
+        if artifact.pr_url:
+            log.info(f"Developer: PR opened: {artifact.pr_url} (branch '{artifact.branch}')")
 
     def _build_user_prompt(self, message: UserStory | ReviewResult, state: WorkflowState) -> str:
         if isinstance(message, UserStory):
@@ -151,11 +151,11 @@ class Developer(SdlcExecutor, HitlMixin):
         async with self.agent:
             response = await self.agent.run(prompt, session=AgentSession())
 
-        text = self._last_assistant_text(response)
+        text = last_assistant_text(response)
         if not text:
             raise ValueError("Developer: LLM returned no assistant text.")
         try:
-            artifact = CodeIncrement.model_validate_json(self._strip_fence(text))
+            artifact = CodeIncrement.model_validate_json(strip_fence(text))
         except ValidationError as e:
             raise ValueError(f"Developer: invalid CodeIncrement: {e}") from e
 
@@ -163,20 +163,6 @@ class Developer(SdlcExecutor, HitlMixin):
         if not artifact.pr_url:
             raise ValueError("Developer: LLM did not return a pr_url.")
         return artifact
-
-    @staticmethod
-    def _last_assistant_text(response: Any) -> str | None:
-        for msg in reversed(getattr(response, "messages", []) or []):
-            if getattr(msg, "role", None) == "assistant":
-                text = (getattr(msg, "text", "") or "").strip()
-                if text:
-                    return text
-        return None
-
-    @staticmethod
-    def _strip_fence(text: str) -> str:
-        fence = re.match(r"```(?:json)?\s*(\{.*\})\s*```", text.strip(), re.DOTALL)
-        return fence.group(1) if fence else text
 
     @handler
     async def develop(
@@ -228,7 +214,7 @@ class Developer(SdlcExecutor, HitlMixin):
 
         state = get_workflow_state(ctx)
         state.artifact = artifact
-        state.pr_number = artifact.pr_number
+        state.pr_url = artifact.pr_url
         state.human_guidance = None
         set_workflow_state(ctx, state)
         await ctx.send_message(artifact)
@@ -264,7 +250,7 @@ class Developer(SdlcExecutor, HitlMixin):
 
         state = get_workflow_state(ctx)
         state.artifact = artifact
-        state.pr_number = artifact.pr_number
+        state.pr_url = artifact.pr_url
         state.human_guidance = None
         set_workflow_state(ctx, state)
         await ctx.send_message(artifact)

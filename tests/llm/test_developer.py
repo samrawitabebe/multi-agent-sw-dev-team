@@ -83,6 +83,7 @@ async def test_developer_creates_pr_via_mcp():
     assert artifact is not None, "Developer should have produced a CodeIncrement."
     assert artifact.pr_number is not None, "Integrated mode must produce a PR number."
     assert artifact.branch is not None, "Integrated mode must produce a branch name."
+
     async with github_mcp_tool("developer") as tool:
         pr = await tool.call_tool(
             "pull_request_read",
