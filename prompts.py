@@ -291,23 +291,101 @@ PROJECT CONSTITUTION
 ====================
 """.strip(),
     "devops-configure-task": """
-Set up the repository {{owner}}/{{repo}} for the following project.
+Set up the repository {{owner}}/{{repo}} with the infrastructure files needed
+for development, CI, and image-based deployment.
 
 Goal: {{goal}}
-
-1. Call list_branches on {{owner}}/{{repo}}. If it succeeds, the repo exists — skip to step 3.
-   If it fails, the repo does not exist — continue to step 2.
-2. Create the repository (private, no auto-init).
-3. Call get_file_contents for .github/workflows/ci.yml on the main branch.
-   If the file exists, stop — CI is already configured.
-4. Write a complete GitHub Actions CI workflow for this project's tech stack and push it to main.
 
 PROJECT CONSTITUTION
 ====================
 {{project_constitution}}
 ====================
 
-Finish with a one-sentence summary of what you did.
+STEP 1 — Ensure the repo exists, and remember whether YOU just created it
+  Call list_branches on {{owner}}/{{repo}}.
+    • Success → the repo already existed. Set REPO_FRESH = false.
+    • Failure → call create_repository with private=true, autoInit=true.
+                (autoInit=true is REQUIRED — it seeds a main branch with
+                a README so STEP 2's push_files can target it.) Set
+                REPO_FRESH = true.
+  After STEP 1, continue to STEP 2 in the SAME turn — do NOT stop, do NOT
+  wait for a follow-up invocation.
+
+STEP 2 — Ensure infrastructure files exist (idempotent)
+  Branch on REPO_FRESH:
+
+  • REPO_FRESH = true (you just created the repo)
+      Every infrastructure file below is missing. Skip get_file_contents
+      entirely — six 404s in a row would trip the framework's
+      consecutive-error breaker. Build the full push_files batch directly.
+
+  • REPO_FRESH = false (the repo existed before)
+      For each file below, call get_file_contents once on main. Collect
+      every MISSING file into the push_files batch. Files that already
+      exist are left untouched — do NOT overwrite.
+
+  In both branches, push the batch as a SINGLE push_files commit titled
+  "Configure repository infrastructure". If the batch is empty (existing
+  repo, all files already present), skip the push.
+
+  FILE CONTENT ENCODING — CRITICAL:
+    The `content` field of every entry in push_files is the file's raw text.
+    Use actual newline characters in your tool-call JSON. The JSON literal
+    "line1\nline2" decodes to two lines; the JSON literal "line1\\nline2"
+    writes the four characters "line1\\n" + "line2" into the file (the
+    backslash and the letter n) and is wrong. If you would normally write
+    code with real line breaks, do that here too — do NOT pre-escape your
+    own newlines, and do NOT put the entire file on one line.
+
+  Files to ensure:
+
+  a. .gitignore
+     - Stack-conventional ignore patterns (build outputs, dependency caches,
+       virtualenvs, editor metadata — whatever this stack typically excludes).
+     - MUST also include /deploy/ (used by the local deploy task to store
+       downloaded image archives).
+
+  b. Dockerfile
+     - Single-stage, runnable image for the project's stack.
+     - Expose the application port and define a sensible CMD/ENTRYPOINT.
+     - Assume the dependency manifest in (e) and the entry point in (f)
+       exist; install from (e) and run (f). A developer agent will add
+       more source files in later stories, so use a conservative base
+       image and `COPY . .` so the image adapts as files arrive.
+
+  c. .github/workflows/ci.yml
+     - Triggers: pull_request and push to main.
+     - Sets up the toolchain, installs deps, and runs the project's test
+       command for this stack.
+
+  d. .github/workflows/deploy.yml
+     - Triggers ONLY on workflow_dispatch.
+     - Steps (exact, do not deviate):
+         1) actions/checkout@v4
+         2) docker build -t app:deploy .
+         3) docker save app:deploy -o app.tar
+         4) actions/upload-artifact@v4 with name="docker-image" and path="app.tar"
+     - The orchestrator triggers this workflow at deploy time and downloads
+       the "docker-image" artifact, so the name MUST be exactly "docker-image".
+
+  e. Dependency manifest in the stack's conventional format and filename.
+     The manifest must declare every dependency needed by:
+       - the entry point in (f), to start it; AND
+       - the test command in (c), to run it.
+     Whatever test command (c) invokes, this manifest must make runnable —
+     they are a coupled pair. Keep the list minimal; the developer agent
+     adds story-driven dependencies later.
+
+  f. Minimal runnable entry point in the stack's conventional location and
+     filename. It must be the smallest thing the Dockerfile in (b) can run
+     successfully and that returns a 2xx for a request to "/". The
+     developer agent will replace or extend this in feature stories;
+     generate it ONLY here so the developer never has to invent the
+     project layout from scratch.
+
+STEP 3 — Summary
+  Finish with one sentence listing which files you wrote and which already
+  existed and were skipped.
 """.strip(),
     "sandbox-planner-agent-instructions": """
 You are a DevOps expert. Given a code snapshot, produce a precise ExecutionPlan.

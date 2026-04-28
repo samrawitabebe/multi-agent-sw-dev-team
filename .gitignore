@@ -208,3 +208,4 @@ __marimo__/
 poetry.lock
 repo/
 .checkpoints/
+deploy/

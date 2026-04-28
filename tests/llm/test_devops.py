@@ -3,10 +3,11 @@ import uuid
 import pytest
 from agent_framework import WorkflowBuilder
 
-from agents.devops import DevOps
+from agents.devops import DEPLOY_OUTPUT_DIR, DevOps
 from config import GITHUB_OWNER, openai_client
 from memory import ProjectMemory
-from tests.constants import DEFAULT_PROJECT_GOAL, DEVOPS_PROJECT_NAME
+from models import DeploymentStatus
+from tests.constants import DEFAULT_PROJECT_GOAL, DEFAULT_REPO_NAME, DEVOPS_PROJECT_NAME
 
 
 @pytest.mark.llm
@@ -68,3 +69,38 @@ async def test_devops_creates_repo_and_ci_via_mcp():
                 raise
 
         assert ci_file, f"Expected CI workflow at .github/workflows/ci.yml in {repo_name}"
+
+
+@pytest.mark.llm
+# @pytest.mark.skip(
+#     "Comment out this line to run the deploy test against the real GitHub API. "
+#     "Requires GITHUB_TOKEN, an existing test repo with .github/workflows/deploy.yml "
+#     "and a buildable Dockerfile, and runs for 1–3 minutes while GitHub Actions builds the image."
+# )
+@pytest.mark.asyncio
+async def test_devops_deploys_image_via_mcp():
+    """Trigger the deploy workflow on the test repo, poll until the build
+    finishes, and confirm the docker-image artifact landed in ./deploy/.
+    No LLM in this path — pure MCP-driven Python."""
+    repo_name = DEFAULT_REPO_NAME
+    memory = ProjectMemory(project_name=DEVOPS_PROJECT_NAME)
+    devops = DevOps(memory=memory, client=openai_client(), repo_name=repo_name)
+
+    # Clear any prior local artifact so a stale file can't make the test pass.
+    expected_tar = DEPLOY_OUTPUT_DIR / f"{repo_name}.tar"
+    if expected_tar.exists():
+        expected_tar.unlink()
+
+    status = await devops._deploy_integrated()
+
+    assert isinstance(status, DeploymentStatus)
+    assert status.status == "SUCCESS", f"Deploy failed: {status.details}"
+    assert status.environment == "local"
+    assert expected_tar.exists(), f"Image tar not found at {expected_tar} after deploy."
+    assert expected_tar.stat().st_size > 0, f"Image tar at {expected_tar} is empty."
+
+    # Sanity: the tar should be a real Docker image (starts with the OCI/v1 manifest tar header).
+    head = expected_tar.read_bytes()[:512]
+    assert b"manifest.json" in head or expected_tar.stat().st_size > 1024, (
+        "Downloaded file does not look like a docker save tar."
+    )

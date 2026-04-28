@@ -1,44 +1,13 @@
-import json
-from typing import Any
-
 import pytest
 from agent_framework import Executor, WorkflowBuilder, WorkflowContext, handler
 
 from agents.reviewer import Reviewer
 from config import CODER_MODEL, GITHUB_OWNER, openai_client
+from github_repository import GithubRepository
 from memory import ProjectMemory
 from models import CodeIncrement, PatchSet, ReviewResult, UserStory, WorkflowState
 from tests.constants import DEFAULT_REPO_NAME, REVIEWER_PROJECT_NAME
 from utils.state import set_workflow_state
-
-
-def _unwrap_mcp(result: Any) -> Any:
-    """Normalize an MCP tool result to plain Python (dict / list / str).
-
-    The github MCP returns results as a list of `TextContent(text=<json>)`
-    blocks. Single calls may also return one block, a dict, or a JSON string.
-    """
-    if isinstance(result, list):
-        # list of TextContent blocks → concatenate their .text and parse
-        texts = [getattr(item, "text", item) for item in result]
-        if all(isinstance(t, str) for t in texts):
-            joined = "".join(texts)
-            try:
-                return json.loads(joined)
-            except json.JSONDecodeError:
-                return joined
-        return result
-    if hasattr(result, "text"):
-        try:
-            return json.loads(result.text)
-        except (json.JSONDecodeError, TypeError):
-            return result.text
-    if isinstance(result, str):
-        try:
-            return json.loads(result)
-        except json.JSONDecodeError:
-            return result
-    return result
 
 
 @pytest.mark.llm
@@ -83,20 +52,11 @@ class _StatePrimer(Executor):
 
 
 async def _open_pr_or_skip(repo_name: str) -> tuple[int, str]:
-    from tools.mcp_tools import github_mcp_tool
-
-    async with github_mcp_tool("reviewer") as tool:
-        raw = await tool.call_tool(
-            "list_pull_requests",
-            owner=GITHUB_OWNER,
-            repo=repo_name,
-            state="open",
-            perPage=1,
-        )
-    prs = _unwrap_mcp(raw)
+    async with GithubRepository(GITHUB_OWNER, repo_name, role="reviewer") as gh:
+        prs = await gh.list_open_prs(per_page=1)
     if not prs:
         pytest.skip(f"No open PRs in {GITHUB_OWNER}/{repo_name} to review.")
-    pr = prs[0] if isinstance(prs, list) else prs
+    pr = prs[0]
     pr_number = pr.get("number")
     pr_url = pr.get("html_url") or pr.get("url")
     assert pr_number, f"Expected a PR number, got {pr!r}"
@@ -131,31 +91,13 @@ async def _run_reviewer(story: UserStory, pr_number: int, pr_url: str, repo_name
 
 
 async def _fetch_pr(repo_name: str, pr_number: int) -> dict:
-    from tools.mcp_tools import github_mcp_tool
-
-    async with github_mcp_tool("reviewer") as tool:
-        raw = await tool.call_tool(
-            "pull_request_read",
-            method="get",
-            owner=GITHUB_OWNER,
-            repo=repo_name,
-            pullNumber=pr_number,
-        )
-    return _unwrap_mcp(raw)
+    async with GithubRepository(GITHUB_OWNER, repo_name, role="reviewer") as gh:
+        return await gh.get_pr(pr_number)
 
 
 async def _fetch_reviews(repo_name: str, pr_number: int) -> list[dict]:
-    from tools.mcp_tools import github_mcp_tool
-
-    async with github_mcp_tool("reviewer") as tool:
-        raw = await tool.call_tool(
-            "pull_request_read",
-            method="get_reviews",
-            owner=GITHUB_OWNER,
-            repo=repo_name,
-            pullNumber=pr_number,
-        )
-    return _unwrap_mcp(raw) or []
+    async with GithubRepository(GITHUB_OWNER, repo_name, role="reviewer") as gh:
+        return await gh.get_reviews(pr_number)
 
 
 def _assert_real_review(result: ReviewResult | None) -> ReviewResult:

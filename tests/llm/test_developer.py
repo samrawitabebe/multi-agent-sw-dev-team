@@ -50,7 +50,7 @@ async def test_developer_code_generation():
 # )
 @pytest.mark.asyncio
 async def test_developer_creates_pr_via_mcp():
-    from tools.mcp_tools import github_mcp_tool
+    from github_repository import GithubRepository
 
     repo_name = DEFAULT_REPO_NAME
     client = openai_client(model=CODER_MODEL)
@@ -84,21 +84,9 @@ async def test_developer_creates_pr_via_mcp():
     assert artifact.pr_number is not None, "Integrated mode must produce a PR number."
     assert artifact.branch is not None, "Integrated mode must produce a branch name."
 
-    async with github_mcp_tool("developer") as tool:
-        pr = await tool.call_tool(
-            "pull_request_read",
-            method="get",
-            owner=GITHUB_OWNER,
-            repo=repo_name,
-            pullNumber=artifact.pr_number,
-        )
+    async with GithubRepository(GITHUB_OWNER, repo_name, role="developer") as gh:
+        pr = await gh.get_pr(artifact.pr_number)
         assert pr, f"Expected PR #{artifact.pr_number} to exist in {GITHUB_OWNER}/{repo_name}"
 
-        files = await tool.call_tool(
-            "pull_request_read",
-            method="get_files",
-            owner=GITHUB_OWNER,
-            repo=repo_name,
-            pullNumber=artifact.pr_number,
-        )
+        files = await gh.get_pr_files(artifact.pr_number)
         assert files, f"Expected PR #{artifact.pr_number} to contain changed files"

@@ -1,14 +1,22 @@
+from pathlib import Path
+
 from agent_framework import WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
 from agents.base import SdlcExecutor
 from config import GITHUB_OWNER, repo
+from github_repository import GithubRepository
 from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest, ReviewResult
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state
+
+# Deploy task settings — match the deploy.yml that devops-configure-task generates.
+DEPLOY_OUTPUT_DIR = Path("./deploy")
+DEPLOY_WORKFLOW_FILE = "deploy.yml"
+DEPLOY_ARTIFACT_NAME = "docker-image"
 
 
 class DevOps(SdlcExecutor, HitlMixin):
@@ -20,6 +28,7 @@ class DevOps(SdlcExecutor, HitlMixin):
         id: str | None = None,
     ):
         self._repo_name = repo_name
+        self._github = GithubRepository(GITHUB_OWNER, repo_name, role="devops") if repo_name else None
         super().__init__(client=client, memory=memory, load_standards=True, id=id)
 
     def _agent_name(self) -> str:
@@ -72,6 +81,13 @@ class DevOps(SdlcExecutor, HitlMixin):
         review: ReviewResult,
         ctx: WorkflowContext[DeploymentStatus | ReviewResult | HitlRequest],
     ) -> None:
+        if self._repo_name:
+            status = await self._deploy_integrated()
+            await ctx.send_message(status)
+            return
+        await self._deploy_local_hitl(ctx)
+
+    async def _deploy_local_hitl(self, ctx: WorkflowContext[DeploymentStatus | ReviewResult | HitlRequest]) -> None:
         state = get_workflow_state(ctx)
         artifact = state.artifact
 
@@ -108,6 +124,54 @@ class DevOps(SdlcExecutor, HitlMixin):
                 ],
             )
         )
+
+    async def _deploy_integrated(self) -> DeploymentStatus:
+        """Trigger deploy.yml, wait for completion, download the docker-image
+        artifact locally. Pure Python — no LLM in the loop."""
+        if not self._github:
+            return DeploymentStatus(environment="github", status="FAILED", details="No repo configured.")
+
+        tar_path = DEPLOY_OUTPUT_DIR / f"{self._repo_name}.tar"
+        log.info(f"DevOps: triggering deploy.yml on {GITHUB_OWNER}/{self._repo_name}...")
+
+        async with self._github as gh:
+            try:
+                await gh.trigger_workflow(DEPLOY_WORKFLOW_FILE)
+            except Exception as e:
+                msg = f"Failed to trigger deploy workflow: {e}"
+                log.error(f"DevOps: {msg}")
+                return DeploymentStatus(environment="github", status="FAILED", details=msg)
+
+            run_id = await gh.wait_for_run_completion(DEPLOY_WORKFLOW_FILE)
+            if run_id is None:
+                return DeploymentStatus(
+                    environment="github",
+                    status="FAILED",
+                    details="Deploy workflow did not finish successfully within the polling window.",
+                )
+
+            artifact_id = await gh.find_artifact(run_id, DEPLOY_ARTIFACT_NAME)
+            if artifact_id is None:
+                return DeploymentStatus(
+                    environment="github",
+                    status="FAILED",
+                    details=f"Artifact '{DEPLOY_ARTIFACT_NAME}' not found in run {run_id}.",
+                )
+
+            try:
+                tar_path = await gh.download_artifact(artifact_id, tar_path)
+            except Exception as e:
+                log.error(f"DevOps: artifact download failed ({e})")
+                return DeploymentStatus(environment="github", status="FAILED", details=str(e))
+
+        details = (
+            f"Image saved to {tar_path}.\n"
+            f"  1. Load:  docker load -i {tar_path}\n"
+            f"  2. Run:   docker run --rm -p 8000:8000 app:deploy\n"
+            f"  3. Hit:   curl http://localhost:8000/  (adjust port to whatever the Dockerfile EXPOSEs)"
+        )
+        log.info(f"DevOps: deployment ready —\n{details}")
+        return DeploymentStatus(environment="local", status="SUCCESS", details=details)
 
     @handler
     async def handle_hitl_decision(

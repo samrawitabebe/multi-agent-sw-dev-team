@@ -1,13 +1,10 @@
-import asyncio
-import tempfile
-from pathlib import Path
-
 from agent_framework import WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
 from agents.base import SdlcExecutor
 from agents.sandbox_planner import SandboxPlanner
-from config import GITHUB_OWNER, GITHUB_TOKEN, repo
+from config import GITHUB_OWNER, repo
+from github_repository import GithubRepository
 from hitl.labels import HitlLabel, HitlMixin
 from models import DeploymentStatus, ExecutionResult, HitlDecision, HitlOption, HitlRequest, ReviewResult, WorkflowState
 from sandbox import DockerSandbox
@@ -15,10 +12,6 @@ from utils.formatters import build_patch_context
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
-
-# Skip noisy / non-source paths so the sandbox payload stays small.
-_TREE_SKIP_DIRS = {".git", ".github", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache"}
-_TREE_MAX_BYTES = 1_000_000  # 1 MB per file is plenty for source code
 
 
 class QAEngineer(SdlcExecutor, HitlMixin):
@@ -32,6 +25,7 @@ class QAEngineer(SdlcExecutor, HitlMixin):
         super().__init__(client=client, id=id)
         self.sandbox = DockerSandbox(planner=planner)
         self._repo_name = repo_name
+        self._github = GithubRepository(GITHUB_OWNER, repo_name, role="qa") if repo_name else None
 
     def _agent_name(self) -> str:
         return "QAEngineerAgent"
@@ -50,48 +44,10 @@ class QAEngineer(SdlcExecutor, HitlMixin):
         return snapshot
 
     async def _fetch_main_tree(self) -> dict[str, str]:
-        """Shallow-clone the repo's main branch and return {path: content}."""
-        if not GITHUB_TOKEN or not GITHUB_OWNER:
-            raise RuntimeError("QA: GITHUB_TOKEN/GITHUB_OWNER required for integrated mode.")
-        url = f"https://x-access-token:{GITHUB_TOKEN}@github.com/{GITHUB_OWNER}/{self._repo_name}.git"
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            proc = await asyncio.create_subprocess_exec(
-                "git",
-                "clone",
-                "--depth=1",
-                "--branch",
-                "main",
-                "--single-branch",
-                url,
-                str(tmp_path / "src"),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
-            stdout, _ = await proc.communicate()
-            if proc.returncode != 0:
-                raise RuntimeError(f"QA: git clone failed:\n{stdout.decode(errors='replace')}")
-            return self._read_tree(tmp_path / "src")
-
-    @staticmethod
-    def _read_tree(root: Path) -> dict[str, str]:
-        tree: dict[str, str] = {}
-        for path in root.rglob("*"):
-            if not path.is_file():
-                continue
-            if any(part in _TREE_SKIP_DIRS for part in path.parts):
-                continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                continue
-            if size > _TREE_MAX_BYTES:
-                continue
-            try:
-                tree[str(path.relative_to(root))] = path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue  # skip binary files
-        return tree
+        if not self._github:
+            raise RuntimeError("QA: integrated mode requires a repo_name at construction.")
+        async with self._github as gh:
+            return await gh.clone_main_tree()
 
     @staticmethod
     def _build_prompt(state: WorkflowState, execution: ExecutionResult) -> str:
