@@ -51,6 +51,54 @@ def _unwrap_mcp(result: Any) -> Any:
     return result
 
 
+async def clone_repo(owner: str, repo_name: str, token: str) -> dict[str, str]:
+    """Shallow-clone a repo's main branch and return {relative_path: text_content}.
+
+    Uses the local git binary for speed. The token is injected into the URL
+    only and is never passed as a command-line argument or logged.
+    Raises RuntimeError if git clone fails.
+    """
+    url = f"https://x-access-token:{token}@github.com/{owner}/{repo_name}.git"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        proc = await asyncio.create_subprocess_exec(
+            "git",
+            "clone",
+            "--depth=1",
+            "--branch",
+            "main",
+            "--single-branch",
+            url,
+            str(tmp_path / "src"),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        stdout, _ = await proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(f"git clone failed:\n{stdout.decode(errors='replace')}")
+        return _read_tree(tmp_path / "src")
+
+
+def _read_tree(root: Path) -> dict[str, str]:
+    tree: dict[str, str] = {}
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        if any(part in _TREE_SKIP_DIRS for part in path.parts):
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > _TREE_MAX_BYTES:
+            continue
+        try:
+            tree[str(path.relative_to(root))] = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+    return tree
+
+
 class GithubRepository:
     """Async context manager wrapping the GitHub MCP toolset for one repo.
 
@@ -248,54 +296,55 @@ class GithubRepository:
         data = _unwrap_mcp(raw)
         return data if isinstance(data, list) else []
 
+    async def get_review_comments(self, pr_number: int) -> list[dict]:
+        """Inline file/line review comments — distinct from review-level bodies."""
+        try:
+            raw = await self._tool.call_tool(
+                "pull_request_read",
+                method="get_review_comments",
+                owner=self.owner,
+                repo=self.repo_name,
+                pullNumber=pr_number,
+            )
+        except Exception:
+            return []
+        data = _unwrap_mcp(raw)
+        return data if isinstance(data, list) else []
+
+    async def fetch_review_feedback(self, pr_number: int) -> str:
+        """Format reviewer-posted feedback for injection into a developer prompt.
+
+        Combines review-level bodies (from `get_reviews`) and inline file/line
+        comments (from `get_review_comments`) into a single markdown block.
+        """
+        reviews = await self.get_reviews(pr_number)
+        inline = await self.get_review_comments(pr_number)
+
+        parts: list[str] = []
+        for r in reviews:
+            body = (r.get("body") or "").strip()
+            if not body:
+                continue
+            author = ((r.get("user") or {}).get("login")) or "reviewer"
+            parts.append(f"### {author} review\n{body}")
+
+        for c in inline:
+            body = (c.get("body") or "").strip()
+            if not body:
+                continue
+            path = c.get("path") or "?"
+            line = c.get("line") or c.get("original_line") or "?"
+            author = ((c.get("user") or {}).get("login")) or "reviewer"
+            parts.append(f"### {author} comment on {path}:{line}\n{body}")
+
+        return "\n\n".join(parts) if parts else "(no review feedback posted on the PR)"
+
     # ------------------------------------------------------------------
     # Source tree
     # ------------------------------------------------------------------
 
     async def clone_main_tree(self) -> dict[str, str]:
-        """Shallow-clone the repo's main branch and return {path: text content}.
-
-        Not MCP — uses the local git binary for portability and speed. The
-        token is injected into the URL only and never logged."""
-        url = f"https://x-access-token:{self._token}@github.com/{self.owner}/{self.repo_name}.git"
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            proc = await asyncio.create_subprocess_exec(
-                "git",
-                "clone",
-                "--depth=1",
-                "--branch",
-                "main",
-                "--single-branch",
-                url,
-                str(tmp_path / "src"),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
-            stdout, _ = await proc.communicate()
-            if proc.returncode != 0:
-                raise RuntimeError(f"git clone failed:\n{stdout.decode(errors='replace')}")
-            return self._read_local_tree(tmp_path / "src")
-
-    @staticmethod
-    def _read_local_tree(root: Path) -> dict[str, str]:
-        tree: dict[str, str] = {}
-        for path in root.rglob("*"):
-            if not path.is_file():
-                continue
-            if any(part in _TREE_SKIP_DIRS for part in path.parts):
-                continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                continue
-            if size > _TREE_MAX_BYTES:
-                continue
-            try:
-                tree[str(path.relative_to(root))] = path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-        return tree
+        return await clone_repo(self.owner, self.repo_name, self._token)
 
     # ------------------------------------------------------------------
     # HTTP — used by download_artifact for the redirected URL case

@@ -1,17 +1,14 @@
 import asyncio
-import json
-import re
 import tempfile
 from pathlib import Path
 
 from models import ExecutionResult
-from sandbox.models import ExecutionPlan, SmokeRoute
+from sandbox.models import ExecutionPlan
 from sandbox.profiles import detect_profile
 
 TIMEOUT_INSTALL = 120
 TIMEOUT_TESTS = 60
 TIMEOUT_START = 15
-TIMEOUT_SMOKE = 10
 
 
 async def _run(
@@ -50,9 +47,14 @@ class DockerSandbox:
     """
     Executes a code snapshot in an isolated Docker container.
 
-    Usage:
-        sandbox = DockerSandbox(planner)
-        result = await sandbox.run(tree, acceptance_criteria)
+    Two-phase verification:
+      1. Tests phase — runs the project's own test suite (whatever the
+         RuntimeProfile resolves: `pytest`, `npm test`, etc). The exit
+         code of the test command is the authoritative signal for
+         test correctness, including route correctness.
+      2. Smoke phase — only runs if the project starts an HTTP server.
+         Verifies that the server actually boots and accepts TCP
+         connections.
     """
 
     def __init__(self, planner):
@@ -64,7 +66,7 @@ class DockerSandbox:
         acceptance_criteria: list[str],
     ) -> ExecutionResult:
         profile = detect_profile(tree)
-        plan, routes = await self._planner.plan(tree, profile)
+        plan = await self._planner.plan(tree, profile)
 
         if not await _docker_available():
             return ExecutionResult(
@@ -73,27 +75,31 @@ class DockerSandbox:
                 test_output="(Docker unavailable)",
                 smoke_output="(Docker unavailable)",
             )
-        return await self._run_docker(tree, plan, routes)
+        return await self._run_docker(tree, plan)
 
     async def _run_docker(
         self,
         tree: dict[str, str],
         plan: ExecutionPlan,
-        routes: list[SmokeRoute],
     ) -> ExecutionResult:
         with tempfile.TemporaryDirectory() as tmpdir:
             workdir = Path(tmpdir) / "code"
             workdir.mkdir()
             _write_tree(tree, workdir)
-            test_output = await self._phase_tests(workdir, plan)
-            smoke_output = await self._phase_smoke(workdir, plan, routes)
+            tests_exit_code, test_output = await self._phase_tests(workdir, plan)
+            smoke_output = await self._phase_smoke(workdir, plan)
 
-        tests_ok = "failed" not in test_output.lower() and "[TIMEOUT" not in test_output
-        smoke_ok = (
-            "SMOKE FAIL" not in smoke_output
-            and "[TIMEOUT" not in smoke_output
-            and "SERVER_START_FAILED" not in smoke_output
-        )
+        # Use the actual container exit code as the authoritative test result
+        # rather than text-matching the output. Sentinel values: -1 from
+        # _run on timeout, 0 when no tests configured.
+        if not plan.test_cmd:
+            tests_ok = True  # no test suite is not a failure on its own
+        elif tests_exit_code == -1:
+            tests_ok = False  # _run timeout
+        else:
+            tests_ok = tests_exit_code == 0
+
+        smoke_ok = "SERVER_START_FAILED" not in smoke_output and "[TIMEOUT" not in smoke_output
         ok = tests_ok and smoke_ok
         return ExecutionResult(
             success=ok,
@@ -102,11 +108,11 @@ class DockerSandbox:
             smoke_output=smoke_output,
         )
 
-    async def _phase_tests(self, workdir: Path, plan: ExecutionPlan) -> str:
+    async def _phase_tests(self, workdir: Path, plan: ExecutionPlan) -> tuple[int, str]:
         if not plan.test_cmd:
-            return "(no test suite detected)"
+            return 0, "(no test suite detected)"
         full_cmd = f"{plan.install_cmd} && {plan.test_cmd}" if plan.install_cmd else plan.test_cmd
-        code, output = await _run(
+        return await _run(
             "docker",
             "run",
             "--rm",
@@ -120,40 +126,36 @@ class DockerSandbox:
             full_cmd,
             timeout=TIMEOUT_INSTALL + TIMEOUT_TESTS,
         )
-        return output
 
-    async def _phase_smoke(self, workdir: Path, plan: ExecutionPlan, routes: list[SmokeRoute]) -> str:
+    async def _phase_smoke(self, workdir: Path, plan: ExecutionPlan) -> str:
         if not plan.has_server or not plan.start_cmd:
-            return "(no server — smoke tests skipped)"
-        if not routes:
-            return "(no routes found in code — smoke tests skipped)"
+            return "(no server — smoke skipped)"
 
-        curl_calls = []
-        for route in routes:
-            url = f"http://localhost:{plan.port}{route.path}"
-            curl = f'curl -s -o /dev/null -w "%{{http_code}} {route.method} {url}\\n" -X {route.method}'
-            if route.body:
-                curl += f" -H 'Content-Type: application/json' -d '{json.dumps(route.body)}'"
-            curl += f" {url}"
-            curl_calls.append(curl)
-
+        # Probe the listening port at the TCP layer instead of curling a
+        # specific HTTP path. APIs that don't register a root route would
+        # 404 on a GET / probe even though the server is fully up.
+        # Python is used because it ships with every approved image and
+        # avoids an apt-get round-trip.
+        tcp_probe = (
+            'python -c "import socket,sys; s=socket.socket(); s.settimeout(1); '
+            f"sys.exit(0 if s.connect_ex(('127.0.0.1', {plan.port})) == 0 else 1)"
+            '"'
+        )
         script = f"""
-apt-get update -qq && apt-get install -y -qq curl > /dev/null 2>&1
 {plan.install_cmd or "true"} > /dev/null 2>&1
 {plan.start_cmd} &
 SERVER_PID=$!
 READY=0
 for i in $(seq 1 {TIMEOUT_START}); do
-  curl -s http://localhost:{plan.port}/ > /dev/null 2>&1 && READY=1 && break
+  {tcp_probe} && READY=1 && break
   sleep 1
 done
 if [ $READY -eq 0 ]; then
-  echo "SERVER_START_FAILED: server did not respond within {TIMEOUT_START}s"
+  echo "SERVER_START_FAILED: server did not accept TCP on port {plan.port} within {TIMEOUT_START}s"
   kill $SERVER_PID 2>/dev/null || true
   exit 1
 fi
-echo "--- Smoke test results ---"
-{chr(10).join(curl_calls)}
+echo "SMOKE PASS: server accepted TCP on port {plan.port}"
 kill $SERVER_PID 2>/dev/null || true
 """.strip()
 
@@ -169,15 +171,6 @@ kill $SERVER_PID 2>/dev/null || true
             "sh",
             "-c",
             script,
-            timeout=TIMEOUT_INSTALL + TIMEOUT_START + len(routes) * TIMEOUT_SMOKE,
+            timeout=TIMEOUT_INSTALL + TIMEOUT_START + 10,
         )
-        annotated = []
-        for line in output.splitlines():
-            m = re.match(r"^(\d{3}) (GET|POST|PUT|PATCH|DELETE) (.+)$", line)
-            if m:
-                status = int(m.group(1))
-                tag = "SMOKE PASS" if 200 <= status < 300 else "SMOKE FAIL"
-                annotated.append(f"{tag} [{status}] {m.group(2)} {m.group(3)}")
-            else:
-                annotated.append(line)
-        return "\n".join(annotated)
+        return output

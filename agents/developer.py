@@ -1,5 +1,6 @@
 import asyncio
 import re
+from typing import Any
 
 from agent_framework import AgentSession, ChatOptions, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
@@ -15,7 +16,8 @@ from models import (
     HitlDecision,
     HitlOption,
     HitlRequest,
-    ReviewResult,
+    QAFeedback,
+    ReviewerFeedback,
     UserStory,
     WorkflowState,
 )
@@ -66,23 +68,91 @@ class Developer(SdlcExecutor, HitlMixin):
             f"{format_codebase(repo.read_main_tree())}"
         )
 
-    @staticmethod
-    def _slugify(title: str) -> str:
-        return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
-
-    def _expected_branch(self, story: UserStory) -> str:
-        return f"story-{story.issue_number or 0}-{self._slugify(story.title)}"
-
-    def _git_steps_section(self, story: UserStory) -> str:
+    def _git_steps_section(self, branch: str) -> str:
         if not self._repo_name:
             return ""
         return get_prompt(
             "developer-git-steps",
+            variables={"owner": GITHUB_OWNER, "repo_name": self._repo_name, "branch": branch},
+        )
+
+    @staticmethod
+    def _slugify(title: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+    def _story_branch(self, story: UserStory) -> str:
+        return f"story-{story.issue_number or 0}-{self._slugify(story.title)}"
+
+    def _bugfix_branch(self, story: UserStory, attempt: int) -> str:
+        return f"bugfix-{story.issue_number or 0}-{attempt}-{self._slugify(story.title)}"
+
+    def _resolve_story_branch(self, story: UserStory) -> str | None:
+        return self._story_branch(story) if self._repo_name else None
+
+    def _resolve_bugfix_branch(self, story: UserStory, attempt: int) -> str | None:
+        return self._bugfix_branch(story, attempt) if self._repo_name else None
+
+    def _build_new_story_prompt(self, story: UserStory, state: WorkflowState, branch: str) -> str:
+        return get_prompt(
+            "developer-implement-story",
             variables={
-                "owner": GITHUB_OWNER,
-                "repo_name": self._repo_name,
-                "issue_number": str(story.issue_number or 0),
-                "slug": self._slugify(story.title),
+                "title": story.title,
+                "description": story.description,
+                "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
+                "guidance_section": self._guidance_section(state),
+                "codebase_section": self._codebase_section(),
+                "git_steps_section": self._git_steps_section(branch),
+            },
+        )
+
+    async def _build_revise_prompt(self, feedback: ReviewerFeedback, state: WorkflowState, branch: str) -> str:
+        story = state.current_story
+        artifact = state.artifact
+        if not story:
+            raise ValueError("Developer: revision requested but no current story in state.")
+        if not artifact:
+            raise ValueError("Developer: revision requested but no artifact in state.")
+        # In integrated mode the agent has GitHub MCP tools — instruct it to
+        # fetch inline review comments from the PR itself before writing code,
+        # so it can reason about specific line-level feedback rather than just
+        # the reviewer's summary.
+        fetch_comments_instruction = (
+            f"Before writing any code, use your tools to fetch the inline review "
+            f"comments on PR #{artifact.pr_number} and address each one specifically."
+            if self._repo_name and artifact.pr_number
+            else ""
+        )
+        return get_prompt(
+            "developer-revise-story",
+            variables={
+                "title": story.title,
+                "description": story.description,
+                "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
+                "feedback": feedback.feedback,
+                "guidance_section": self._guidance_section(state),
+                "previous_code": build_patch_context(artifact),
+                "git_steps_section": self._git_steps_section(branch),
+                "fetch_comments_instruction": fetch_comments_instruction,
+            },
+        )
+
+    def _build_bugfix_prompt(self, feedback: QAFeedback, state: WorkflowState, branch: str) -> str:
+        story = state.current_story
+        artifact = state.artifact
+        if not story:
+            raise ValueError("Developer: bug fix requested but no current story in state.")
+        if not artifact:
+            raise ValueError("Developer: bug fix requested but no artifact in state.")
+        return get_prompt(
+            "developer-fix-bug",
+            variables={
+                "title": story.title,
+                "description": story.description,
+                "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
+                "feedback": feedback.feedback,
+                "guidance_section": self._guidance_section(state),
+                "previous_code": build_patch_context(artifact),
+                "git_steps_section": self._git_steps_section(branch),
             },
         )
 
@@ -94,46 +164,7 @@ class Developer(SdlcExecutor, HitlMixin):
             f"-{len(artifact.patch.deleted)} deleted"
         )
         if artifact.pr_url:
-            log.info(f"Developer: PR opened: {artifact.pr_url} (branch '{artifact.branch}')")
-
-    def _build_user_prompt(self, message: UserStory | ReviewResult, state: WorkflowState) -> str:
-        if isinstance(message, UserStory):
-            story = state.current_story or message
-            return get_prompt(
-                "developer-implement-story",
-                variables={
-                    "title": story.title,
-                    "description": story.description,
-                    "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
-                    "guidance_section": self._guidance_section(state),
-                    "codebase_section": self._codebase_section(),
-                    "git_steps_section": self._git_steps_section(story),
-                },
-            )
-        if isinstance(message, ReviewResult):
-            story = state.current_story
-            artifact = state.artifact
-            if not artifact:
-                raise ValueError("Developer: revision requested but no artifact in state.")
-            return get_prompt(
-                "developer-revise-story",
-                variables={
-                    "title": story.title,
-                    "description": story.description,
-                    "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
-                    "feedback": message.feedback,
-                    "guidance_section": self._guidance_section(state),
-                    "previous_code": build_patch_context(artifact),
-                },
-            )
-        raise ValueError(f"Developer: unsupported message type: {type(message)}")
-
-    async def _run_agent(self, prompt: str, story: UserStory | None) -> CodeIncrement:
-        if self._repo_name:
-            if story is None:
-                raise ValueError("Developer: integrated mode requires a story.")
-            return await self._run_integrated(prompt, self._expected_branch(story))
-        return await self._run_local(prompt)
+            log.info(f"Developer: PR at {artifact.pr_url} (branch '{artifact.branch}')")
 
     async def _run_local(self, prompt: str) -> CodeIncrement:
         options: ChatOptions[CodeIncrement] = {"response_format": CodeIncrement}
@@ -145,9 +176,13 @@ class Developer(SdlcExecutor, HitlMixin):
         artifact = self._parse(response.value, CodeIncrement)
         if artifact is None:
             raise ValueError("Developer: LLM returned no valid CodeIncrement.")
+        artifact.pr_url = None
+        artifact.branch = None
         return artifact
 
-    async def _run_integrated(self, prompt: str, expected_branch: str) -> CodeIncrement:
+    async def _run_integrated(self, prompt: str, branch: str) -> CodeIncrement:
+        """Multi-turn call with GitHub MCP tools. AgentSession preserves tool
+        call state across turns; the context manager closes the MCP connection."""
         async with self.agent:
             response = await self.agent.run(prompt, session=AgentSession())
 
@@ -159,65 +194,145 @@ class Developer(SdlcExecutor, HitlMixin):
         except ValidationError as e:
             raise ValueError(f"Developer: invalid CodeIncrement: {e}") from e
 
-        artifact.branch = expected_branch
+        artifact.branch = branch
         if not artifact.pr_url:
             raise ValueError("Developer: LLM did not return a pr_url.")
         return artifact
 
-    @handler
-    async def develop(
+    async def _run_agent(self, prompt: str, branch: str | None) -> CodeIncrement:
+        if self._repo_name:
+            if branch is None:
+                raise ValueError("Developer: integrated mode requires a branch.")
+            return await self._run_integrated(prompt, branch)
+        return await self._run_local(prompt)
+
+    async def _execute_and_emit(
         self,
-        message: UserStory | ReviewResult,
-        ctx: WorkflowContext[CodeIncrement | DeploymentStatus | HitlRequest],
+        prompt: str,
+        branch: str | None,
+        state: WorkflowState,
+        ctx: WorkflowContext[Any, Any],
+        log_label: str = "patch",
     ) -> None:
-        state = get_workflow_state(ctx)
-
-        if isinstance(message, UserStory):
-            log.info(f"Developer: implementing new story: {message.title!r}")
-
-        elif isinstance(message, ReviewResult):
-            state.revision_count += 1
-            set_workflow_state(ctx, state)
-
-            if state.revision_count >= state.max_revisions:
-                log.warning(
-                    f"Developer: max revisions ({state.max_revisions}) reached "
-                    f"for '{state.current_story.title}' — requesting human input."
-                )
-                await ctx.send_message(
-                    HitlRequest(
-                        return_to="Developer",
-                        agent="Developer",
-                        reason=f"Max revisions ({state.max_revisions}) reached without passing Review/QA.",
-                        context={
-                            "Story": state.current_story.title,
-                            "Last feedback": message.feedback,
-                            "Revisions so far": str(state.revision_count),
-                        },
-                        options=[
-                            HitlOption(label=HitlLabel.RETRY, description="Give the developer one more attempt"),
-                            HitlOption(label=HitlLabel.GUIDANCE, description="Provide guidance and retry"),
-                            HitlOption(label=HitlLabel.SKIP, description="Skip this story and move to the next"),
-                            HitlOption(label=HitlLabel.ABORT, description="Stop the workflow entirely"),
-                        ],
-                        guidance_prompt="Enter guidance for the developer",
-                    )
-                )
-                return
-
-            log.info(f"Developer: revising code (revision {state.revision_count}): {message.feedback[:120]}...")
-
-        story = state.current_story or (message if isinstance(message, UserStory) else None)
-        artifact = await self._run_agent(self._build_user_prompt(message, state), story)
-
-        self._log_patch(artifact)
-
-        state = get_workflow_state(ctx)
+        artifact = await self._run_agent(prompt, branch)
+        self._log_patch(artifact, label=log_label)
         state.artifact = artifact
         state.pr_url = artifact.pr_url
         state.human_guidance = None
         set_workflow_state(ctx, state)
         await ctx.send_message(artifact)
+
+    @handler
+    async def develop_story(
+        self,
+        story: UserStory,
+        ctx: WorkflowContext[CodeIncrement | DeploymentStatus | HitlRequest],
+    ) -> None:
+        log.info(f"Developer: implementing story: {story.title!r}")
+        state = get_workflow_state(ctx)
+        state.current_story = story
+        set_workflow_state(ctx, state)
+        branch = self._resolve_story_branch(story)
+        await self._execute_and_emit(
+            prompt=self._build_new_story_prompt(story, state, branch or ""),
+            branch=branch,
+            state=state,
+            ctx=ctx,
+        )
+
+    @handler
+    async def revise_from_reviewer(
+        self,
+        feedback: ReviewerFeedback,
+        ctx: WorkflowContext[CodeIncrement | DeploymentStatus | HitlRequest],
+    ) -> None:
+        state = get_workflow_state(ctx)
+        state.revision_count += 1
+        log.info(f"Developer: revision {state.revision_count}: {feedback.feedback[:120]}...")
+        set_workflow_state(ctx, state)
+
+        if state.revision_count >= state.max_revisions:
+            if not state.current_story:
+                raise ValueError("Developer: max revisions reached but no current story in state.")
+            log.warning(f"Developer: max revisions ({state.max_revisions}) reached for '{state.current_story.title}'.")
+            await ctx.send_message(
+                HitlRequest(
+                    return_to="Developer",
+                    agent="Developer",
+                    reason=f"Max revisions ({state.max_revisions}) reached without passing Review/QA.",
+                    context={
+                        "Story": state.current_story.title,
+                        "Last feedback": feedback.feedback,
+                        "Revisions so far": str(state.revision_count),
+                    },
+                    options=[
+                        HitlOption(label=HitlLabel.RETRY, description="Give the developer one more attempt"),
+                        HitlOption(label=HitlLabel.GUIDANCE, description="Provide guidance and retry"),
+                        HitlOption(label=HitlLabel.SKIP, description="Skip this story and move to the next"),
+                        HitlOption(label=HitlLabel.ABORT, description="Stop the workflow entirely"),
+                    ],
+                    guidance_prompt="Enter guidance for the developer",
+                )
+            )
+            return
+
+        if not state.current_story:
+            raise ValueError("Developer: revise_from_reviewer called with no current story in state.")
+        branch = self._resolve_story_branch(state.current_story)
+        await self._execute_and_emit(
+            prompt=await self._build_revise_prompt(feedback, state, branch or ""),
+            branch=branch,
+            state=state,
+            ctx=ctx,
+            log_label="revision patch",
+        )
+
+    @handler
+    async def fix_qa_bug(
+        self,
+        feedback: QAFeedback,
+        ctx: WorkflowContext[CodeIncrement | DeploymentStatus | HitlRequest],
+    ) -> None:
+        state = get_workflow_state(ctx)
+        state.bug_fix_count += 1
+        state.revision_count = 0
+        log.info(f"Developer: QA bug fix attempt {state.bug_fix_count}: {feedback.feedback[:120]}...")
+        set_workflow_state(ctx, state)
+
+        if not state.current_story:
+            raise ValueError("Developer: fix_qa_bug called with no current story in state.")
+
+        if state.bug_fix_count >= state.max_bug_fixes:
+            log.warning(f"Developer: max bug fixes ({state.max_bug_fixes}) reached for '{state.current_story.title}'.")
+            await ctx.send_message(
+                HitlRequest(
+                    return_to="Developer",
+                    agent="Developer",
+                    reason=f"Max bug fixes ({state.max_bug_fixes}) reached — QA keeps failing after merge.",
+                    context={
+                        "Story": state.current_story.title,
+                        "Last QA feedback": feedback.feedback,
+                        "Bug fix attempts": str(state.bug_fix_count),
+                    },
+                    options=[
+                        HitlOption(label=HitlLabel.RETRY, description="Give the developer one more attempt"),
+                        HitlOption(label=HitlLabel.GUIDANCE, description="Provide guidance and retry"),
+                        HitlOption(label=HitlLabel.SKIP, description="Skip this story and move to the next"),
+                        HitlOption(label=HitlLabel.ABORT, description="Stop the workflow entirely"),
+                    ],
+                    guidance_prompt="Enter guidance for the developer",
+                )
+            )
+            return
+
+        branch = self._resolve_bugfix_branch(state.current_story, state.bug_fix_count)
+        await self._execute_and_emit(
+            prompt=self._build_bugfix_prompt(feedback, state, branch or ""),
+            branch=branch,
+            state=state,
+            ctx=ctx,
+            log_label="bugfix patch",
+        )
 
     @handler
     async def handle_hitl_decision(
@@ -230,9 +345,9 @@ class Developer(SdlcExecutor, HitlMixin):
             log.error("Developer: received HITL decision but no current story in state.")
             return
 
-        story_title = state.current_story.title
-
-        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="Developer"):
+        if await self._handle_terminal_hitl(
+            decision, ctx, story_title=state.current_story.title, gate_name="Developer"
+        ):
             return
 
         state.revision_count = 0
@@ -241,16 +356,13 @@ class Developer(SdlcExecutor, HitlMixin):
             log.info(f"Developer: retrying with human guidance: {decision.guidance!r}")
         else:
             log.info("Developer: retrying on human request.")
-
         set_workflow_state(ctx, state)
 
-        artifact = await self._run_agent(self._build_user_prompt(state.current_story, state), state.current_story)
-
-        self._log_patch(artifact, label="retry patch")
-
-        state = get_workflow_state(ctx)
-        state.artifact = artifact
-        state.pr_url = artifact.pr_url
-        state.human_guidance = None
-        set_workflow_state(ctx, state)
-        await ctx.send_message(artifact)
+        branch = self._resolve_story_branch(state.current_story)
+        await self._execute_and_emit(
+            prompt=self._build_new_story_prompt(state.current_story, state, branch or ""),
+            branch=branch,
+            state=state,
+            ctx=ctx,
+            log_label="retry patch",
+        )

@@ -1,15 +1,114 @@
 import asyncio
 
-from agent_framework import Case, Default, FileCheckpointStorage, WorkflowBuilder
+from agent_framework import Case, Default, Executor, FileCheckpointStorage, WorkflowBuilder
 
 from agents import Developer, DevOps, End, HumanGate, ProductOwner, QAEngineer, Reviewer, SandboxPlanner
 from agents.orchestration import BacklogManager
 from config import CHECKPOINT_DIR, CODER_MODEL, SDLC_MODE, openai_client
 from hitl import terminal_hitl_prompt
 from memory import ProjectMemory
-from models import DeploymentStatus, HitlDecision, HitlRequest, ReviewResult
+from models import DeploymentStatus, HitlDecision, HitlRequest, QAFeedback, ReviewerFeedback
 from tracing import setup_observability, workflow_run_span
 from utils import log
+
+
+def build_sdlc_workflow(
+    *,
+    devops: Executor,
+    product_owner: Executor,
+    manager: Executor,
+    developer: Executor,
+    reviewer: Executor,
+    qa: Executor,
+    human_gate: Executor,
+    end: Executor,
+    checkpoint_storage: FileCheckpointStorage | None = None,
+):
+    builder = WorkflowBuilder(start_executor=devops, checkpoint_storage=checkpoint_storage)
+
+    builder.add_switch_case_edge_group(
+        product_owner,
+        [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Default(target=manager),
+        ],
+    )
+
+    builder.add_switch_case_edge_group(
+        manager,
+        [
+            Case(
+                condition=lambda res: isinstance(res, DeploymentStatus) and res.status in ("COMPLETE", "ABORTED"),
+                target=end,
+            ),
+            Default(target=developer),
+        ],
+    )
+
+    builder.add_switch_case_edge_group(
+        developer,
+        [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
+            Default(target=reviewer),
+        ],
+    )
+
+    builder.add_switch_case_edge_group(
+        reviewer,
+        [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
+            Case(condition=lambda res: isinstance(res, ReviewerFeedback) and res.is_approved, target=qa),
+            Default(target=developer),
+        ],
+    )
+
+    builder.add_switch_case_edge_group(
+        qa,
+        [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
+            Case(condition=lambda res: isinstance(res, QAFeedback) and res.is_approved, target=devops),
+            Default(target=developer),
+        ],
+    )
+
+    builder.add_switch_case_edge_group(
+        devops,
+        [
+            Case(condition=lambda res: isinstance(res, str), target=product_owner),
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
+            Default(target=developer),
+        ],
+    )
+
+    builder.add_switch_case_edge_group(
+        human_gate,
+        [
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "ProductOwner",
+                target=product_owner,
+            ),
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Developer",
+                target=developer,
+            ),
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Reviewer",
+                target=reviewer,
+            ),
+            Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "QA", target=qa),
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "DevOps",
+                target=devops,
+            ),
+            Default(target=end),
+        ],
+    )
+
+    return builder.build()
 
 
 def _summarise_tool_args(args: dict) -> str:
@@ -53,91 +152,18 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     checkpoint_storage = FileCheckpointStorage(str(CHECKPOINT_DIR))
-    builder = WorkflowBuilder(start_executor=devops, checkpoint_storage=checkpoint_storage)
 
-    builder.add_switch_case_edge_group(
-        product_owner,
-        [
-            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
-            Default(target=manager),
-        ],
+    workflow = build_sdlc_workflow(
+        devops=devops,
+        product_owner=product_owner,
+        manager=manager,
+        developer=developer,
+        reviewer=reviewer,
+        qa=qa,
+        human_gate=human_gate,
+        end=end,
+        checkpoint_storage=checkpoint_storage,
     )
-
-    builder.add_switch_case_edge_group(
-        manager,
-        [
-            Case(
-                condition=lambda res: isinstance(res, DeploymentStatus) and res.status in ("COMPLETE", "ABORTED"),
-                target=end,
-            ),
-            Default(target=developer),
-        ],
-    )
-
-    builder.add_switch_case_edge_group(
-        developer,
-        [
-            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
-            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
-            Default(target=reviewer),
-        ],
-    )
-
-    builder.add_switch_case_edge_group(
-        reviewer,
-        [
-            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
-            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
-            Case(condition=lambda res: isinstance(res, ReviewResult) and res.is_approved, target=qa),
-            Default(target=developer),
-        ],
-    )
-
-    builder.add_switch_case_edge_group(
-        qa,
-        [
-            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
-            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
-            Case(condition=lambda res: isinstance(res, ReviewResult) and res.is_approved, target=devops),
-            Default(target=developer),
-        ],
-    )
-
-    builder.add_switch_case_edge_group(
-        devops,
-        [
-            Case(condition=lambda res: isinstance(res, str), target=product_owner),
-            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
-            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
-            Default(target=developer),
-        ],
-    )
-
-    builder.add_switch_case_edge_group(
-        human_gate,
-        [
-            Case(
-                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "ProductOwner",
-                target=product_owner,
-            ),
-            Case(
-                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Developer",
-                target=developer,
-            ),
-            Case(
-                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Reviewer",
-                target=reviewer,
-            ),
-            Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "QA", target=qa),
-            Case(
-                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "DevOps",
-                target=devops,
-            ),
-            Default(target=end),
-        ],
-    )
-
-    workflow = builder.build()
 
     log.info(f"Starting SDLC workflow for: '{requirement}' (project: '{project_name}')")
 

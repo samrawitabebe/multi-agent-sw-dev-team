@@ -3,8 +3,8 @@ import asyncio
 from agent_framework.openai import OpenAIChatCompletionClient
 
 from agents.base import SdlcAgent
-from sandbox.models import ExecutionPlan, SmokeRoute
-from sandbox.profiles import RuntimeProfile, build_smoke_routes, plan_from_profile
+from sandbox.models import ExecutionPlan
+from sandbox.profiles import RuntimeProfile, plan_from_profile
 from utils.formatters import format_codebase
 from utils.logging import log
 from utils.prompts import get_prompt
@@ -24,7 +24,7 @@ class SandboxPlanner(SdlcAgent):
     def _instructions(self) -> str:
         return get_prompt("sandbox-planner-agent-instructions")
 
-    async def plan(self, tree: dict[str, str], profile: RuntimeProfile) -> tuple[ExecutionPlan, list[SmokeRoute]]:
+    async def plan(self, tree: dict[str, str], profile: RuntimeProfile) -> ExecutionPlan:
         base_plan = plan_from_profile(tree, profile)
 
         final_plan = base_plan
@@ -46,9 +46,8 @@ class SandboxPlanner(SdlcAgent):
             except Exception as e:
                 log.warning(f"SandboxPlanner LLM call failed ({e}), using profile plan.")
 
-        routes = build_smoke_routes(tree, profile, final_plan.port) if final_plan.has_server else []
-
         log.info(
-            f"Sandbox plan: image={final_plan.docker_image} has_server={final_plan.has_server} routes={len(routes)}"
+            f"Sandbox plan: image={final_plan.docker_image} "
+            f"has_server={final_plan.has_server} test_cmd={bool(final_plan.test_cmd)}"
         )
-        return final_plan, routes
+        return final_plan

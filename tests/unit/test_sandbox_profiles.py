@@ -1,13 +1,7 @@
 import pytest
 
 from sandbox.models import ExecutionPlan
-from sandbox.profiles import (
-    PROFILES,
-    _substitute_params,
-    build_smoke_routes,
-    detect_profile,
-    plan_from_profile,
-)
+from sandbox.profiles import PROFILES, detect_profile, plan_from_profile
 
 _PYTHON = next(p for p in PROFILES if p.name == "python")
 _NODE = next(p for p in PROFILES if p.name == "node")
@@ -77,6 +71,7 @@ def test_python_plan_with_tests():
     tree = {"requirements.txt": "pytest", "test_app.py": "def test_ok(): pass"}
     plan = plan_from_profile(tree, _PYTHON)
     assert "pytest" in plan.test_cmd
+    assert "PYTHONPATH=/app" in plan.test_cmd
     assert plan.has_server is False
 
 
@@ -115,166 +110,13 @@ def test_node_plan_with_test_script():
     assert "npm test" in plan.test_cmd
 
 
-# ---------------------------------------------------------------------------
-# Route extraction — Python (FastAPI / Flask)
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.unit
-def test_py_routes_fastapi():
-    tree = {
-        "main.py": """
-from fastapi import FastAPI
-app = FastAPI()
-
-@app.get("/items")
-def get_items(): pass
-
-@app.post("/items")
-def create_item(): pass
-
-@app.delete("/items/{item_id}")
-def delete_item(): pass
-"""
-    }
-    routes = _PYTHON.routes_fn(tree)
-    assert ("GET", "/items") in routes
-    assert ("POST", "/items") in routes
-    assert ("DELETE", "/items/{item_id}") in routes
-
-
-@pytest.mark.unit
-def test_py_routes_flask():
-    tree = {
-        "app.py": """
-from flask import Flask
-app = Flask(__name__)
-
-@app.route("/users", methods=["GET", "POST"])
-def users(): pass
-"""
-    }
-    routes = _PYTHON.routes_fn(tree)
-    assert ("GET", "/users") in routes
-    assert ("POST", "/users") in routes
-
-
-@pytest.mark.unit
-def test_py_routes_empty_tree():
-    assert _PYTHON.routes_fn({}) == []
-
-
-# ---------------------------------------------------------------------------
-# Route extraction — Node (Express)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_node_routes_flat_express():
-    tree = {
-        "index.js": """
-const app = require('express')();
-app.get('/users', (req, res) => res.json([]));
-app.post('/users', (req, res) => res.json({}));
-"""
-    }
-    routes = _NODE.routes_fn(tree)
-    assert ("GET", "/users") in routes
-    assert ("POST", "/users") in routes
-
-
-@pytest.mark.unit
-def test_node_routes_empty_tree():
-    assert _NODE.routes_fn({}) == []
-
-
-# ---------------------------------------------------------------------------
-# _substitute_params
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_substitute_curly_brace_param():
-    assert _substitute_params("/items/{item_id}") == "/items/1"
-
-
-@pytest.mark.unit
-def test_substitute_flask_param():
-    assert _substitute_params("/users/<int:user_id>") == "/users/1"
-
-
-@pytest.mark.unit
-def test_substitute_express_param():
-    assert _substitute_params("/posts/:id/comments/:cid") == "/posts/1/comments/1"
-
-
-@pytest.mark.unit
-def test_substitute_no_params():
-    assert _substitute_params("/health") == "/health"
-
-
-@pytest.mark.unit
-def test_substitute_multiple_curly():
-    assert _substitute_params("/a/{x}/b/{y}") == "/a/1/b/1"
-
-
-# ---------------------------------------------------------------------------
-# build_smoke_routes
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_smoke_routes_post_gets_body():
-    tree = {
-        "main.py": """
-from fastapi import FastAPI
-app = FastAPI()
-
-@app.post("/todos")
-def create_todo(): pass
-"""
-    }
-    routes = build_smoke_routes(tree, _PYTHON, port=8000)
-    post_routes = [r for r in routes if r.method == "POST"]
-    assert len(post_routes) == 1
-    assert post_routes[0].body is not None
-
-
-@pytest.mark.unit
-def test_smoke_routes_get_has_no_body():
-    tree = {
-        "main.py": """
-from fastapi import FastAPI
-app = FastAPI()
-
-@app.get("/todos")
-def list_todos(): pass
-"""
-    }
-    routes = build_smoke_routes(tree, _PYTHON, port=8000)
-    get_routes = [r for r in routes if r.method == "GET"]
-    assert all(r.body is None for r in get_routes)
-
-
-@pytest.mark.unit
-def test_smoke_routes_substitutes_path_params():
-    tree = {
-        "main.py": """
-from fastapi import FastAPI
-app = FastAPI()
-
-@app.get("/items/{item_id}")
-def get_item(): pass
-"""
-    }
-    routes = build_smoke_routes(tree, _PYTHON, port=8000)
-    assert all("{" not in r.path for r in routes)
-
-
-@pytest.mark.unit
-def test_smoke_routes_empty_tree():
-    routes = build_smoke_routes({}, _PYTHON, port=8000)
-    assert routes == []
+def test_node_plan_handles_malformed_package_json():
+    """Malformed package.json must not crash test/start command resolution."""
+    plan = plan_from_profile({"package.json": "{not valid json"}, _NODE)
+    # No usable scripts, no index.js fallback → both empty, no crash.
+    assert plan.test_cmd == ""
+    assert plan.start_cmd == ""
 
 
 # ---------------------------------------------------------------------------

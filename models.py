@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -36,6 +37,14 @@ class CodeIncrement(BaseModel):
 class ReviewResult(BaseModel):
     is_approved: bool
     feedback: str
+
+
+class ReviewerFeedback(ReviewResult):
+    source: Literal["reviewer"] = "reviewer"
+
+
+class QAFeedback(ReviewResult):
+    source: Literal["qa"] = "qa"
 
 
 class ExecutionResult(BaseModel):
@@ -92,6 +101,10 @@ class WorkflowState(BaseModel):
     execution_result: ExecutionResult | None = None
     revision_count: int = 0
     max_revisions: int = 3
+    consecutive_rejection_threshold: int = 2
+    bug_fix_count: int = 0
+    max_bug_fixes: int = 3
     human_guidance: str | None = None
     hitl_decisions: list[HitlDecision] = Field(default_factory=list)
     pr_url: str | None = None
+    pending_reviewer_feedback: str | None = None

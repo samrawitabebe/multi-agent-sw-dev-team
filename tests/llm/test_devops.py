@@ -41,7 +41,7 @@ async def test_devops_creates_repo_and_ci_via_mcp():
     output = None
     async for event in workflow.run(DEFAULT_PROJECT_GOAL, stream=True):
         if event.type == "executor_completed":
-            output = event.output
+            output = event.data
 
     assert output is not None
 

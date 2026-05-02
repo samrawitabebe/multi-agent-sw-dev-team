@@ -119,16 +119,47 @@ and `pr_url` set to the URL string from STEP 3.
     "developer-revise-story": """
 Task: Revise the implementation based on reviewer feedback.
 
+The PR is still open on the SAME branch (see git steps below). Push your
+revised files to that same branch — `push_files` updates the existing PR
+in place.
+
 Story: {{title}}
 Description: {{description}}
 Acceptance Criteria:
 {{acceptance_criteria}}
 
-Feedback:
+Reviewer summary:
 {{feedback}}
+
+{{fetch_comments_instruction}}
 {{guidance_section}}
 Previous Code:
 {{previous_code}}
+{{git_steps_section}}
+
+IMPORTANT: Your response must include ALL files needed (both existing and new/changed).
+Do not omit files that were already correct — include them in 'modified' if changed,
+or re-include them in 'added' if new.
+""".strip(),
+    "developer-fix-bug": """
+Task: Fix a bug discovered by QA AFTER this story was approved by the reviewer.
+
+The original PR for this story has already been approved (and, in integrated
+mode, merged). You must open a NEW pull request from a NEW bug-fix branch —
+do NOT amend the original story PR. The git steps below give the new branch
+name to use.
+
+Story: {{title}}
+Description: {{description}}
+Acceptance Criteria:
+{{acceptance_criteria}}
+
+QA feedback (sandbox execution failed):
+{{feedback}}
+{{guidance_section}}
+Previously approved code:
+{{previous_code}}
+{{git_steps_section}}
 
 IMPORTANT: Your response must include ALL files needed (both existing and new/changed).
 Do not omit files that were already correct — include them in 'modified' if changed,
@@ -424,18 +455,33 @@ Exit code: {{exit_code}}
 
 {{execution_output}}
 
+How to weigh the signals:
+- The TEST suite is the authoritative signal for correctness, including
+  route correctness and behaviour. The developer wrote the tests with
+  knowledge of the actual paths (including any framework-specific
+  prefixes), so a passing suite means the project's own contract is met.
+- The SMOKE phase only verifies that the HTTP server boots and accepts
+  TCP connections on its port. It does NOT verify routes. A SMOKE PASS
+  line means "the server started"; SERVER_START_FAILED means a runtime
+  or import error blocked startup.
+
 Approve if:
-- All acceptance criteria are met based on the code and execution output
-- Tests pass (or no test suite was detected and the code is clearly correct)
-- Smoke tests return 2xx status codes (or no server was detected)
+- The test exit code is 0 (or no test suite was detected and the code
+  clearly meets the acceptance criteria)
+- The server started successfully when applicable (SMOKE PASS) — or
+  smoke was skipped because the project is not an HTTP service
 
 Reject if:
-- Tests failed with real errors (not just missing test files)
-- Smoke tests returned 4xx/5xx for endpoints required by the criteria
-- The code clearly does not implement a required criterion
+- The test suite exited non-zero with real errors
+- The server failed to boot (SERVER_START_FAILED) — this means a
+  startup-time error not caught by the test suite
+- The code clearly does not implement a required acceptance criterion
 
-Do NOT reject for style issues, missing docstrings, or incomplete test
-coverage beyond what the acceptance criteria require.
+Do NOT reject for:
+- Style issues, missing docstrings, or test coverage beyond the
+  acceptance criteria
+- Missing route-level smoke tests — route correctness is the test
+  suite's job, not the smoke phase's
 """.strip(),
     "reviewer-review-prompt": """
 Requirements:

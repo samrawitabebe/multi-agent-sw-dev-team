@@ -1,9 +1,33 @@
+"""Runtime profiles: stack-specific (Python, Node, …) but framework-agnostic
+within each stack.
+
+The sandbox layer detects the project's stack from its file tree and uses a
+RuntimeProfile to install dependencies, run the project's own test suite, and
+start the project's HTTP server.
+"""
+
 import json
 import re
 from dataclasses import dataclass
 from typing import Callable
 
-from sandbox.models import ExecutionPlan, SmokeRoute
+from sandbox.models import ExecutionPlan
+from utils.logging import log
+
+
+def _safe_load_package_json(tree: dict) -> dict:
+    """
+    Parse package.json from the tree, returning {} on any failure.
+    """
+    raw = tree.get("package.json", "")
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as e:
+        log.warning(f"Sandbox: malformed package.json — treating as empty ({e})")
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 @dataclass
@@ -17,7 +41,6 @@ class RuntimeProfile:
     test_fn: Callable[[dict], str]
     start_fn: Callable[[dict], str]
     port_fn: Callable[[dict], int]
-    routes_fn: Callable[[dict], list[tuple]]
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +58,9 @@ def _py_install(tree: dict) -> str:
 
 def _py_test(tree: dict) -> str:
     has = any(f.startswith("test") or "/test" in f or f.endswith("_test.py") for f in tree)
-    return "pytest -v --tb=short --no-header" if has else ""
+    if not has:
+        return ""
+    return "PYTHONPATH=/app pytest -v --tb=short --no-header"
 
 
 def _py_start(tree: dict) -> str:
@@ -57,35 +82,6 @@ def _py_port(tree: dict) -> int:
     return 8000
 
 
-def _py_routes(tree: dict) -> list[tuple]:
-    routes: list[tuple] = []
-    seen: set = set()
-    for content in tree.values():
-        for m in re.finditer(
-            r'@(?:app|router)\.(get|post|put|patch|delete)\s*\(\s*["\']([^"\']+)["\']',
-            content,
-            re.IGNORECASE,
-        ):
-            key = (m.group(1).upper(), m.group(2))
-            if key not in seen:
-                seen.add(key)
-                routes.append(key)
-
-        for m in re.finditer(
-            r'@(?:app|bp)\.route\s*\(\s*["\']([^"\']+)["\']'
-            r"(?:.*?methods\s*=\s*\[([^\]]+)\])?",
-            content,
-            re.IGNORECASE | re.DOTALL,
-        ):
-            methods = re.findall(r'["\'](\w+)["\']', m.group(2) or "'GET'") or ["GET"]
-            for method in methods:
-                key = (method.upper(), m.group(1))
-                if key not in seen:
-                    seen.add(key)
-                    routes.append(key)
-    return routes
-
-
 # ---------------------------------------------------------------------------
 # Node profile helpers
 # ---------------------------------------------------------------------------
@@ -96,12 +92,12 @@ def _node_install(tree: dict) -> str:
 
 
 def _node_test(tree: dict) -> str:
-    pkg = json.loads(tree.get("package.json", "{}"))
+    pkg = _safe_load_package_json(tree)
     return "npm test -- --forceExit" if "test" in pkg.get("scripts", {}) else ""
 
 
 def _node_start(tree: dict) -> str:
-    pkg = json.loads(tree.get("package.json", "{}"))
+    pkg = _safe_load_package_json(tree)
     if "start" in pkg.get("scripts", {}):
         return "npm start"
     if "index.js" in tree:
@@ -117,41 +113,6 @@ def _node_port(tree: dict) -> int:
     return 3000
 
 
-def _node_routes(tree: dict) -> list[tuple]:
-    routes: list[tuple] = []
-    seen: set = set()
-    prefix_map: dict[str, str] = {}
-
-    use_pat = re.compile(
-        r"app\.use\s*\(\s*['\"]([^'\"]+)['\"]"
-        r".*?require\s*\(['\"]\.?\.?/?(?:routes/)?(\w+)['\"]",
-        re.IGNORECASE,
-    )
-    for content in tree.values():
-        for m in use_pat.finditer(content):
-            prefix_map[m.group(2).lower()] = m.group(1).rstrip("/")
-
-    route_pat = re.compile(
-        r'(?:app|router)\.(get|post|put|patch|delete)\s*\(\s*["\']([^"\']+)["\']',
-        re.IGNORECASE,
-    )
-    for filename, content in tree.items():
-        stem = re.sub(r".+/", "", filename).replace(".js", "").lower()
-        prefix = prefix_map.get(stem, "")
-        for m in route_pat.finditer(content):
-            method = m.group(1).upper()
-            full = (prefix + "/" + m.group(2).lstrip("/")).rstrip("/") or "/"
-            full = re.sub(r"/+", "/", full)
-            if not full.startswith("/"):
-                full = "/" + full
-            key = (method, full)
-            if key not in seen:
-                seen.add(key)
-                routes.append(key)
-
-    return routes
-
-
 # ---------------------------------------------------------------------------
 # PROFILES registry
 # ---------------------------------------------------------------------------
@@ -165,7 +126,6 @@ PROFILES: list[RuntimeProfile] = [
         test_fn=_py_test,
         start_fn=_py_start,
         port_fn=_py_port,
-        routes_fn=_py_routes,
     ),
     RuntimeProfile(
         name="node",
@@ -175,7 +135,6 @@ PROFILES: list[RuntimeProfile] = [
         test_fn=_node_test,
         start_fn=_node_start,
         port_fn=_node_port,
-        routes_fn=_node_routes,
     ),
 ]
 
@@ -190,31 +149,6 @@ def detect_profile(tree: dict[str, str]) -> RuntimeProfile:
             elif pattern in tree:
                 return profile
     return PROFILES[0]
-
-
-# ---------------------------------------------------------------------------
-# Smoke route builder — deterministic, no LLM
-# ---------------------------------------------------------------------------
-
-
-def _substitute_params(path: str) -> str:
-    path = re.sub(r"\{[^}]+\}", "1", path)
-    path = re.sub(r"<(?:[^:>]+:)?[^>]+>", "1", path)
-    path = re.sub(r":\w+", "1", path)
-    return path
-
-
-def build_smoke_routes(tree: dict[str, str], profile: RuntimeProfile, port: int) -> list[SmokeRoute]:
-    """Deterministic — reads actual registered routes, never involves LLM."""
-    raw = profile.routes_fn(tree)
-    meaningful = [(m, p) for m, p in raw if not (m == "GET" and p == "/")]
-    pairs = meaningful if meaningful else raw
-    routes = []
-    for method, path in pairs:
-        clean = _substitute_params(path)
-        body = {"title": "smoke-test", "description": "sandbox test"} if method in ("POST", "PUT", "PATCH") else None
-        routes.append(SmokeRoute(method=method, path=clean, body=body))
-    return routes
 
 
 def plan_from_profile(tree: dict[str, str], profile: RuntimeProfile) -> ExecutionPlan:

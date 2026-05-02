@@ -1,6 +1,8 @@
 import datetime
 import json
+import os
 import shutil
+import time
 from pathlib import Path
 
 
@@ -97,6 +99,10 @@ class Repository:
         """
         Apply patch to main, snapshot to commits/, return commit slug.
         This is the single entry point DevOps should call.
+
+        Atomicity: the new tree is built into a sibling staging directory
+        and then swapped into place via os.replace, so a crash partway
+        through cannot leave `main/` in a half-written state.
         """
         new_tree = self.apply_patch(patch)
 
@@ -107,7 +113,8 @@ class Repository:
         commit_dir = self.commits / commit_slug
         commit_dir.mkdir(parents=True, exist_ok=True)
 
-        # Write snapshot
+        # Write snapshot first — losing this on crash is recoverable, but
+        # losing main is not, so order matters.
         self.write_tree(new_tree, commit_dir)
 
         # Write metadata
@@ -120,20 +127,46 @@ class Repository:
         }
         (commit_dir / "_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
-        # Overwrite main
-        if self.main.exists():
-            shutil.rmtree(self.main)
-        self.main.mkdir(parents=True, exist_ok=True)
-        self.write_tree(new_tree, self.main)
+        # Atomic main update — see overwrite_main for the swap mechanics.
+        self.overwrite_main(new_tree)
 
         return commit_slug
 
     def overwrite_main(self, tree: dict[str, str]):
-        """Replace the main tree with a pre-built file tree."""
+        """Replace the main tree with a pre-built file tree.
+
+        Atomic: writes the new tree to a sibling staging directory first,
+        then renames it into place. The previous main directory (if any)
+        is moved aside before the swap and removed afterwards, so at no
+        point is main missing while a write is in progress.
+        """
+        staging = self.root / f".main.staging.{os.getpid()}.{int(time.time() * 1000)}"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True, exist_ok=True)
+        try:
+            self.write_tree(tree, staging)
+        except Exception:
+            # Clean staging on write failure — main is untouched.
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+        # Two-phase swap: rename old main aside, rename staging into place,
+        # then delete the old. Crash between (a) and (b) leaves main pointing
+        # at the previous tree (recoverable). Crash between (b) and (c) just
+        # leaves an orphan .main.previous.* on disk (harmless, cleaned next time).
+        previous = self.root / f".main.previous.{os.getpid()}.{int(time.time() * 1000)}"
         if self.main.exists():
-            shutil.rmtree(self.main)
-        self.main.mkdir(parents=True, exist_ok=True)
-        self.write_tree(tree, self.main)
+            os.replace(self.main, previous)  # (a)
+        os.replace(staging, self.main)  # (b)
+        if previous.exists():
+            shutil.rmtree(previous, ignore_errors=True)  # (c)
+
+        # Sweep any orphaned staging/previous directories from prior crashed runs.
+        for orphan in self.root.glob(".main.staging.*"):
+            shutil.rmtree(orphan, ignore_errors=True)
+        for orphan in self.root.glob(".main.previous.*"):
+            shutil.rmtree(orphan, ignore_errors=True)
 
     def list_commits(self) -> list[str]:
         if not self.commits.exists():

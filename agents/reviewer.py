@@ -12,14 +12,14 @@ from models import (
     HitlDecision,
     HitlOption,
     HitlRequest,
-    ReviewResult,
+    ReviewerFeedback,
     UserStory,
 )
 from utils.formatters import build_patch_context, format_acceptance_criteria
 from utils.llm_output import last_assistant_text, strip_fence
 from utils.logging import log
 from utils.prompts import get_prompt
-from utils.state import get_workflow_state
+from utils.state import get_workflow_state, set_workflow_state
 
 
 class Reviewer(SdlcExecutor, HitlMixin):
@@ -46,57 +46,7 @@ class Reviewer(SdlcExecutor, HitlMixin):
 
         return [github_mcp_tool("reviewer")]
 
-    @handler
-    async def review_code(
-        self, code: CodeIncrement, ctx: WorkflowContext[ReviewResult | DeploymentStatus | HitlRequest]
-    ) -> None:
-        log.info("Analyzing implementation against requirements...")
-
-        state = get_workflow_state(ctx)
-        if not state.current_story:
-            log.error("Reviewer: no current story in state.")
-            await ctx.send_message(ReviewResult(is_approved=False, feedback="Missing requirement context."))
-            return
-
-        if self._repo_name:
-            result = await self._run_integrated(state.current_story, code)
-        else:
-            result = await self._run_local(state.current_story, state.artifact)
-
-        if result is None:
-            log.error("Reviewer failed to produce valid output.")
-            await ctx.send_message(ReviewResult(is_approved=False, feedback="Reviewer failed to evaluate code."))
-            return
-
-        log.info(f"Reviewer approved: {result.is_approved}")
-
-        if not result.is_approved and state.revision_count >= 2:
-            log.warning(f"Reviewer: consecutive rejection (revision {state.revision_count}) — requesting human review.")
-            await ctx.send_message(
-                HitlRequest(
-                    return_to="Reviewer",
-                    agent="Reviewer",
-                    reason=f"Consecutive rejection on revision {state.revision_count} — possible oscillation.",
-                    context={
-                        "Story": state.current_story.title,
-                        "Feedback": result.feedback,
-                        "Revisions so far": str(state.revision_count),
-                    },
-                    options=[
-                        HitlOption(
-                            label=HitlLabel.TRUST_REVIEWER, description="Keep the rejection — send back to Developer"
-                        ),
-                        HitlOption(label=HitlLabel.OVERRIDE, description="Override rejection — pass this to QA"),
-                        HitlOption(label=HitlLabel.SKIP, description="Skip this story"),
-                        HitlOption(label=HitlLabel.ABORT, description="Stop the workflow"),
-                    ],
-                )
-            )
-            return
-
-        await ctx.send_message(result)
-
-    async def _run_local(self, story: UserStory, artifact: CodeIncrement | None) -> ReviewResult | None:
+    async def _run_local(self, story: UserStory, artifact: CodeIncrement | None) -> ReviewerFeedback | None:
         prompt = get_prompt(
             "reviewer-review-prompt",
             variables={
@@ -106,16 +56,15 @@ class Reviewer(SdlcExecutor, HitlMixin):
                 "code": build_patch_context(artifact) if artifact else "(no code changes)",
             },
         )
-        options: ChatOptions[ReviewResult] = {
-            "response_format": ReviewResult,
-            "temperature": 0.1,
-        }
+        options: ChatOptions[ReviewerFeedback] = {"response_format": ReviewerFeedback, "temperature": 0.1}
         response = await self.agent.run(prompt, options=options)
-        return self._parse(response.value, ReviewResult)
+        return self._parse(response.value, ReviewerFeedback)
 
-    async def _run_integrated(self, story: UserStory, artifact: CodeIncrement) -> ReviewResult | None:
+    async def _run_integrated(self, story: UserStory, artifact: CodeIncrement) -> ReviewerFeedback | None:
+        """Multi-turn call with GitHub MCP tools. AgentSession preserves tool
+        call state across turns; the context manager closes the MCP connection."""
         if not artifact.pr_number:
-            log.error(f"Reviewer: integrated mode requires a pr_url (got {artifact.pr_url!r}).")
+            log.error(f"Reviewer: integrated mode requires a PR number (got pr_url={artifact.pr_url!r}).")
             return None
 
         prompt = get_prompt(
@@ -136,14 +85,73 @@ class Reviewer(SdlcExecutor, HitlMixin):
         if not text:
             return None
         try:
-            return ReviewResult.model_validate_json(strip_fence(text))
+            return ReviewerFeedback.model_validate_json(strip_fence(text))
         except ValidationError as e:
-            log.error(f"Reviewer: invalid ReviewResult: {e}")
+            log.error(f"Reviewer: could not parse ReviewerFeedback: {e}")
             return None
 
     @handler
+    async def review_code(
+        self, code: CodeIncrement, ctx: WorkflowContext[ReviewerFeedback | DeploymentStatus | HitlRequest]
+    ) -> None:
+        log.info("Reviewer: analyzing implementation against requirements...")
+
+        state = get_workflow_state(ctx)
+        if not state.current_story:
+            log.error("Reviewer: no current story in state.")
+            await ctx.send_message(ReviewerFeedback(is_approved=False, feedback="Missing requirement context."))
+            return
+
+        if self._repo_name:
+            result = await self._run_integrated(state.current_story, code)
+        else:
+            result = await self._run_local(state.current_story, code)
+
+        if result is None:
+            log.error("Reviewer: LLM produced no parseable output.")
+            await ctx.send_message(ReviewerFeedback(is_approved=False, feedback="Reviewer failed to evaluate code."))
+            return
+
+        log.info(f"Reviewer: approved={result.is_approved}")
+
+        if not result.is_approved and state.revision_count >= state.consecutive_rejection_threshold:
+            log.warning(f"Reviewer: {state.revision_count} consecutive rejections — escalating to human.")
+            state.pending_reviewer_feedback = result.feedback
+            set_workflow_state(ctx, state)
+            await ctx.send_message(
+                HitlRequest(
+                    return_to="Reviewer",
+                    agent="Reviewer",
+                    reason=(
+                        f"Consecutive rejection on revision {state.revision_count} — "
+                        "possible developer/reviewer oscillation."
+                    ),
+                    context={
+                        "Story": state.current_story.title,
+                        "Feedback": result.feedback,
+                        "Revisions so far": str(state.revision_count),
+                    },
+                    options=[
+                        HitlOption(
+                            label=HitlLabel.TRUST_REVIEWER,
+                            description="Keep the rejection — send back to Developer",
+                        ),
+                        HitlOption(
+                            label=HitlLabel.OVERRIDE,
+                            description="Override rejection — pass to QA anyway",
+                        ),
+                        HitlOption(label=HitlLabel.SKIP, description="Skip this story"),
+                        HitlOption(label=HitlLabel.ABORT, description="Stop the workflow"),
+                    ],
+                )
+            )
+            return
+
+        await ctx.send_message(result)
+
+    @handler
     async def handle_hitl_decision(
-        self, decision: HitlDecision, ctx: WorkflowContext[ReviewResult | DeploymentStatus]
+        self, decision: HitlDecision, ctx: WorkflowContext[ReviewerFeedback | DeploymentStatus]
     ) -> None:
         state = get_workflow_state(ctx)
         story_title = state.current_story.title if state.current_story else "(unknown)"
@@ -151,9 +159,17 @@ class Reviewer(SdlcExecutor, HitlMixin):
         if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="Reviewer"):
             return
 
+        original_feedback = state.pending_reviewer_feedback
+        state.pending_reviewer_feedback = None
+        set_workflow_state(ctx, state)
+
         if decision.label == HitlLabel.OVERRIDE:
-            log.info("Reviewer: human overrode rejection — passing to QA.")
-            await ctx.send_message(ReviewResult(is_approved=True, feedback="Human override."))
+            log.info("Reviewer: human overrode rejection — forwarding to QA.")
+            await ctx.send_message(
+                ReviewerFeedback(is_approved=True, feedback="Human override — approved despite reviewer rejection.")
+            )
             return
 
-        await ctx.send_message(ReviewResult(is_approved=False, feedback="Reviewer rejection confirmed by human."))
+        feedback = original_feedback or "Reviewer rejection confirmed by human (original feedback unavailable)."
+        log.info("Reviewer: human confirmed rejection — sending original feedback back to Developer.")
+        await ctx.send_message(ReviewerFeedback(is_approved=False, feedback=feedback))

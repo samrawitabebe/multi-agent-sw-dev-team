@@ -1,5 +1,3 @@
-from typing import Optional
-
 from pydantic import BaseModel, Field, field_validator
 
 _DEFAULT_IMAGE = "python:3.12-slim"
@@ -14,12 +12,6 @@ APPROVED_IMAGES: set[str] = {
     "golang:1.22-alpine",
     "rust:1.77-slim",
 }
-
-
-class SmokeRoute(BaseModel):
-    method: str
-    path: str
-    body: Optional[dict] = None
 
 
 class ExecutionPlan(BaseModel):
