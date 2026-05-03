@@ -131,6 +131,7 @@ class Developer(SdlcExecutor, HitlMixin):
                 "feedback": feedback.feedback,
                 "guidance_section": self._guidance_section(state),
                 "previous_code": build_patch_context(artifact),
+                "codebase_section": self._codebase_section(),
                 "git_steps_section": self._git_steps_section(branch),
                 "fetch_comments_instruction": fetch_comments_instruction,
             },
@@ -152,6 +153,7 @@ class Developer(SdlcExecutor, HitlMixin):
                 "feedback": feedback.feedback,
                 "guidance_section": self._guidance_section(state),
                 "previous_code": build_patch_context(artifact),
+                "codebase_section": self._codebase_section(),
                 "git_steps_section": self._git_steps_section(branch),
             },
         )

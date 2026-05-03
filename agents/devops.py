@@ -8,7 +8,7 @@ from config import GITHUB_OWNER, repo
 from github_repository import GithubRepository
 from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
-from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest, QAFeedback, ReviewerFeedback
+from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest, QAFeedback
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state
@@ -79,7 +79,7 @@ class DevOps(SdlcExecutor, HitlMixin):
     async def deploy(
         self,
         review: QAFeedback,
-        ctx: WorkflowContext[DeploymentStatus | ReviewerFeedback | HitlRequest],
+        ctx: WorkflowContext[DeploymentStatus | QAFeedback | HitlRequest],
     ) -> None:
         if self._repo_name:
             status = await self._deploy_integrated()
@@ -87,7 +87,7 @@ class DevOps(SdlcExecutor, HitlMixin):
             return
         await self._deploy_local_hitl(ctx)
 
-    async def _deploy_local_hitl(self, ctx: WorkflowContext[DeploymentStatus | ReviewerFeedback | HitlRequest]) -> None:
+    async def _deploy_local_hitl(self, ctx: WorkflowContext[DeploymentStatus | QAFeedback | HitlRequest]) -> None:
         state = get_workflow_state(ctx)
         artifact = state.artifact
 
@@ -177,7 +177,7 @@ class DevOps(SdlcExecutor, HitlMixin):
     async def handle_hitl_decision(
         self,
         decision: HitlDecision,
-        ctx: WorkflowContext[DeploymentStatus | ReviewerFeedback],
+        ctx: WorkflowContext[DeploymentStatus | QAFeedback],
     ) -> None:
         state = get_workflow_state(ctx)
         artifact = state.artifact
@@ -189,7 +189,7 @@ class DevOps(SdlcExecutor, HitlMixin):
         if decision.label == HitlLabel.REJECT:
             log.info("DevOps: human rejected deployment — sending back to Developer.")
             await ctx.send_message(
-                ReviewerFeedback(
+                QAFeedback(
                     is_approved=False,
                     feedback="Human reviewer rejected this story at the deployment gate. Please revise.",
                 )

@@ -3,7 +3,7 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from pydantic import ValidationError
 
 from agents.base import SdlcExecutor
-from config import GITHUB_OWNER
+from config import GITHUB_OWNER, repo
 from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
 from models import (
@@ -15,7 +15,7 @@ from models import (
     ReviewerFeedback,
     UserStory,
 )
-from utils.formatters import build_patch_context, format_acceptance_criteria
+from utils.formatters import build_patch_context, format_acceptance_criteria, format_codebase
 from utils.llm_output import last_assistant_text, strip_fence
 from utils.logging import log
 from utils.prompts import get_prompt
@@ -54,6 +54,7 @@ class Reviewer(SdlcExecutor, HitlMixin):
                 "description": story.description,
                 "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
                 "code": build_patch_context(artifact) if artifact else "(no code changes)",
+                "codebase": format_codebase(repo.read_main_tree()),
             },
         )
         options: ChatOptions[ReviewerFeedback] = {"response_format": ReviewerFeedback, "temperature": 0.1}

@@ -30,6 +30,7 @@ class BacklogManager(Executor):
                 await ctx.send_message(incoming)
                 return
             state.revision_count = 0
+            state.bug_fix_count = 0
             state.artifact = None
             state.current_story = None
             state.human_guidance = None

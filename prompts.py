@@ -135,6 +135,7 @@ Reviewer summary:
 {{guidance_section}}
 Previous Code:
 {{previous_code}}
+{{codebase_section}}
 {{git_steps_section}}
 
 IMPORTANT: Your response must include ALL files needed (both existing and new/changed).
@@ -159,6 +160,7 @@ QA feedback (sandbox execution failed):
 {{guidance_section}}
 Previously approved code:
 {{previous_code}}
+{{codebase_section}}
 {{git_steps_section}}
 
 IMPORTANT: Your response must include ALL files needed (both existing and new/changed).
@@ -455,33 +457,18 @@ Exit code: {{exit_code}}
 
 {{execution_output}}
 
-How to weigh the signals:
-- The TEST suite is the authoritative signal for correctness, including
-  route correctness and behaviour. The developer wrote the tests with
-  knowledge of the actual paths (including any framework-specific
-  prefixes), so a passing suite means the project's own contract is met.
-- The SMOKE phase only verifies that the HTTP server boots and accepts
-  TCP connections on its port. It does NOT verify routes. A SMOKE PASS
-  line means "the server started"; SERVER_START_FAILED means a runtime
-  or import error blocked startup.
-
 Approve if:
-- The test exit code is 0 (or no test suite was detected and the code
-  clearly meets the acceptance criteria)
-- The server started successfully when applicable (SMOKE PASS) — or
-  smoke was skipped because the project is not an HTTP service
+- All acceptance criteria are met based on the code and execution output
+- Tests pass (or no test suite was detected and the code is clearly correct)
+- Smoke tests return 2xx status codes (or no server was detected)
 
 Reject if:
-- The test suite exited non-zero with real errors
-- The server failed to boot (SERVER_START_FAILED) — this means a
-  startup-time error not caught by the test suite
-- The code clearly does not implement a required acceptance criterion
+- Tests failed with real errors (not just missing test files)
+- Smoke tests returned 4xx/5xx for endpoints required by the criteria
+- The code clearly does not implement a required criterion
 
-Do NOT reject for:
-- Style issues, missing docstrings, or test coverage beyond the
-  acceptance criteria
-- Missing route-level smoke tests — route correctness is the test
-  suite's job, not the smoke phase's
+Do NOT reject for style issues, missing docstrings, or incomplete test
+coverage beyond what the acceptance criteria require.
 """.strip(),
     "reviewer-review-prompt": """
 Requirements:
@@ -490,8 +477,12 @@ Description: {{description}}
 Acceptance Criteria:
 {{acceptance_criteria}}
 
-Code:
+Patch under review:
 {{code}}
+
+Existing committed codebase (for context — judge integration of the patch
+against this; do not re-review unchanged files):
+{{codebase}}
 """.strip(),
     "reviewer-review-pr-prompt": """
 Review pull request #{{pr_number}} on {{owner}}/{{repo_name}}. Decide whether
