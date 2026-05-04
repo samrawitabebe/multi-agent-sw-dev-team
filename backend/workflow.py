@@ -126,7 +126,7 @@ def _build_default_workflow(project_name: str, mode: Mode):
     product_owner = ProductOwner(client=client, memory=memory)
     manager = BacklogManager()
     developer = Developer(client=developer_client, memory=memory, repo_name=repo_name)
-    reviewer = Reviewer(client=client, memory=memory)
+    reviewer = Reviewer(client=client, memory=memory, repo_name=repo_name)
     planner = SandboxPlanner(client=client)
     qa = QAEngineer(client=client, planner=planner)
     devops = DevOps(memory=memory, client=client, repo_name=repo_name)

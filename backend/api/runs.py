@@ -136,9 +136,7 @@ async def _drive_run(run: Run) -> None:
         run.trace_url = langfuse_trace_url(trace_id)
         if run.trace_url:
             try:
-                run.queue.put_nowait(
-                    {"type": "trace_ready", "ts": time.time(), "trace_url": run.trace_url}
-                )
+                run.queue.put_nowait({"type": "trace_ready", "ts": time.time(), "trace_url": run.trace_url})
             except Exception:
                 pass
 
