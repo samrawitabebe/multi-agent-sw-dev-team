@@ -28,6 +28,7 @@ export type RunInfo = {
   mode: Mode;
   session_id: string;
   trace_url: string | null;
+  github_url: string | null;
   finished: boolean;
 };
 

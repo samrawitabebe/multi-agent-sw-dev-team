@@ -7,8 +7,14 @@ from sse_starlette.sse import EventSourceResponse
 import standards_store
 from api import runs
 from api.schemas import HitlSubmission, StandardsBody, StandardsResponse, StartRunRequest, StartRunResponse
-from config import DEPLOY_DIR
+from config import DEPLOY_DIR, GITHUB_OWNER
 from utils.text import slug
+
+
+def _github_url(mode: str, project_name: str) -> str | None:
+    if mode != "integrated" or not GITHUB_OWNER:
+        return None
+    return f"https://github.com/{GITHUB_OWNER}/{project_name}"
 
 router = APIRouter(prefix="/api")
 
@@ -31,6 +37,7 @@ async def get_run(run_id: str) -> dict:
         "mode": run.mode,
         "session_id": run.session_id,
         "trace_url": run.trace_url,
+        "github_url": _github_url(run.mode, run.project_name),
         "finished": run.finished,
     }
 

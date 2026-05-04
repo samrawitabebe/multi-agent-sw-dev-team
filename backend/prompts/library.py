@@ -340,11 +340,19 @@ consistent with the project's established conventions.
 If relevant memories from previously deployed stories are available, they will be appended
 to this system prompt. Use that section as the source of truth for conventions and structure.
 
+A separate CI step runs on every patch and is the source of truth for installability,
+import resolution, and whether tests pass. If CI is green, do not reject on missing
+dependencies, import errors, or test runner issues — CI has already validated those.
+Focus on whether the code structure and behaviour actually fulfil the acceptance
+criteria, follow project conventions, and don't introduce debug code or hardcoded
+secrets.
+
 Approve only if every acceptance criterion is met, the correct framework and file layout
 are used, tests exist, and no debug code or hardcoded secrets are present.
 
 Reject and explain specifically if any criterion is missing, the wrong framework is used,
-tests are absent, or the code would break existing functionality.
+tests are absent, or the code would break existing functionality. Before claiming a file
+is incomplete, read its full content (not just the diff) — diffs hide context.
 
 The feedback field is read by another agent that will produce a single revised patch. Keep
 it tight: one paragraph, under 200 words, listing the most important issues only. Do not
@@ -597,12 +605,20 @@ Steps:
 
 1. Fetch the changed files: `pull_request_read` with method="get_files",
    owner="{{owner}}", repo="{{repo_name}}", pullNumber={{pr_number}}.
+   The response gives you each file's `patch` (unified diff) — fine for
+   small modifications, but if you need to verify the COMPLETE content of
+   a file (e.g. confirm that requirements.txt lists every required
+   dependency, or that a config file is well-formed), call
+   `get_file_contents`(owner="{{owner}}", repo="{{repo_name}}", path=<path>,
+   ref="<branch from the PR head>") to read the full file.
 
 2. Decide:
    - Approve if every acceptance criterion is implemented and the change
      does not break existing functionality.
    - Request changes otherwise. State which criterion is unmet or what
-     would break.
+     would break. Do NOT reject for issues CI catches (missing deps,
+     import errors, failing tests) — CI runs separately and is the source
+     of truth for installability and runtime correctness.
 
 3. Post the review: `pull_request_review_write` with method="create",
    owner="{{owner}}", repo="{{repo_name}}", pullNumber={{pr_number}},

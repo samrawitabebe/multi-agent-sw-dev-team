@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { fetchArtifacts, type Artifacts } from "../api";
 
-type Props = { project: string };
+type Props = { project: string; githubUrl?: string | null };
 
-export function ArtifactsPanel({ project }: Props) {
+export function ArtifactsPanel({ project, githubUrl }: Props) {
   const [data, setData] = useState<Artifacts | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,16 +30,28 @@ export function ArtifactsPanel({ project }: Props) {
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-slate-900">Final delivery</h2>
-        {data.tar.available && data.tar.url && (
-          <a
-            href={data.tar.url}
-            className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-slate-800"
-          >
-            Download image ({formatSize(data.tar.size)})
-          </a>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {githubUrl && (
+            <a
+              href={githubUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+            >
+              Open GitHub repo ↗
+            </a>
+          )}
+          {data.tar.available && data.tar.url && (
+            <a
+              href={data.tar.url}
+              className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-slate-800"
+            >
+              Download image ({formatSize(data.tar.size)})
+            </a>
+          )}
+        </div>
       </div>
       {data.report ? (
         <pre className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[13px] text-slate-800">

@@ -84,6 +84,16 @@ export function RunView({ runId, onReset }: Props) {
           <h1 className="mt-1 truncate font-mono text-sm text-slate-500">run · {runId}</h1>
         </div>
         <div className="flex items-center gap-2">
+          {info?.github_url && (
+            <a
+              href={info.github_url}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+            >
+              Repo ↗
+            </a>
+          )}
           {info?.trace_url && (
             <a
               href={info.trace_url}
@@ -119,7 +129,7 @@ export function RunView({ runId, onReset }: Props) {
         </div>
       </div>
 
-      {done && info && <ArtifactsPanel project={info.project_name} />}
+      {done && info && <ArtifactsPanel project={info.project_name} githubUrl={info.github_url} />}
     </div>
   );
 }
