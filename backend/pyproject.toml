@@ -31,6 +31,7 @@ quote-style = "double"
 
 [tool.pytest.ini_options]
 addopts = "-m 'not llm'"
+pythonpath = ["."]
 markers = [
     "unit: Unit tests (pure logic, no LLM/workflows)",
     "integration: Integration tests (workflow behavior, no LLM)",
