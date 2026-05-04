@@ -1,9 +1,11 @@
 import asyncio
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from models import HitlDecision, HitlRequest
+from tracing import langfuse_session_url
 from utils.logging import log
 from workflow import stream_sdlc_workflow
 
@@ -20,6 +22,8 @@ class Run:
     project_name: str
     requirement: str
     mode: str
+    session_id: str
+    trace_url: str | None
     queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     pending_hitl: dict[str, _PendingHitl] = field(default_factory=dict)
     task: asyncio.Task | None = None
@@ -35,7 +39,15 @@ def get(run_id: str) -> Run | None:
 
 def start(project_name: str, requirement: str, mode: str) -> Run:
     run_id = uuid.uuid4().hex[:12]
-    run = Run(id=run_id, project_name=project_name, requirement=requirement, mode=mode)
+    session_id = str(uuid.uuid4())
+    run = Run(
+        id=run_id,
+        project_name=project_name,
+        requirement=requirement,
+        mode=mode,
+        session_id=session_id,
+        trace_url=langfuse_session_url(session_id),
+    )
     _runs[run_id] = run
     run.task = asyncio.create_task(_drive_run(run))
     return run
@@ -82,6 +94,7 @@ async def _drive_run(run: Run) -> None:
         await run.queue.put(
             {
                 "type": "hitl_request",
+                "ts": time.time(),
                 "request_id": request_id,
                 "agent": req.agent,
                 "return_to": req.return_to,
@@ -99,20 +112,25 @@ async def _drive_run(run: Run) -> None:
             run.requirement,
             run.project_name,
             mode=run.mode,
+            session_id=run.session_id,
             hitl_resolver=resolver,  # type: ignore[arg-type]
         ):
             await run.queue.put(_serialise_event(event))
-        await run.queue.put({"type": "done"})
+        await run.queue.put({"type": "done", "ts": time.time()})
     except Exception as e:
         log.error(f"Run {run.id} failed: {e}", exc_info=True)
-        await run.queue.put({"type": "error", "message": str(e)})
+        await run.queue.put({"type": "error", "message": str(e), "ts": time.time()})
     finally:
         run.finished = True
         await run.queue.put(None)
 
 
 def _serialise_event(event) -> dict:
-    base: dict = {"type": event.type, "executor_id": getattr(event, "executor_id", None)}
+    base: dict = {
+        "type": event.type,
+        "ts": time.time(),
+        "executor_id": getattr(event, "executor_id", None),
+    }
     if event.type == "executor_completed":
         base["data"] = _format_data(getattr(event, "data", None))
     elif event.type in ("error", "executor_failed"):

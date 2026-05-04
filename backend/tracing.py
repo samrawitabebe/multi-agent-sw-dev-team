@@ -1,17 +1,20 @@
 import json
 import uuid
 from contextlib import contextmanager
+from pathlib import Path
 
 from agent_framework.observability import (
     configure_otel_providers,
     enable_instrumentation,
 )
+from dotenv import load_dotenv
 from langfuse import get_client
 from opentelemetry import trace as otel_trace
 
 from models import HitlDecision, HitlRequest
 from utils import log
 
+load_dotenv(Path(__file__).resolve().parent / ".env")
 langfuse_client = get_client()
 if langfuse_client.auth_check():
     log.info("Langfuse client is authenticated and ready!")
@@ -26,13 +29,22 @@ def setup_observability():
 
 
 @contextmanager
-def workflow_run_span():
+def workflow_run_span(session_id: str | None = None):
     tracer = otel_trace.get_tracer("sdlc-workflow")
-    run_id = str(uuid.uuid4())
+    sid = session_id or str(uuid.uuid4())
     with tracer.start_as_current_span("sdlc-workflow-run") as span:
-        span.set_attribute("langfuse.session_id", run_id)
-        span.set_attribute("gen_ai.conversation.id", run_id)
-        yield
+        span.set_attribute("langfuse.session_id", sid)
+        span.set_attribute("gen_ai.conversation.id", sid)
+        yield sid
+
+
+def langfuse_session_url(session_id: str) -> str | None:
+    from config import LANGFUSE_HOST, LANGFUSE_PROJECT_ID
+
+    if not (LANGFUSE_HOST and LANGFUSE_PROJECT_ID):
+        return None
+    host = LANGFUSE_HOST.rstrip("/")
+    return f"{host}/project/{LANGFUSE_PROJECT_ID}/sessions/{session_id}"
 
 
 def record_hitl_span(original: HitlRequest, response: HitlDecision) -> None:

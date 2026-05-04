@@ -25,7 +25,13 @@ export function EventRow({ event }: { event: RunEvent }) {
   return (
     <div className={`flex gap-3 font-mono text-[13px] leading-5 ${meta.color}`}>
       <span aria-hidden className="w-4 shrink-0">{meta.icon}</span>
+      {event.ts && <span className="shrink-0 text-slate-400">{formatTime(event.ts)}</span>}
       <span className="break-words whitespace-pre-wrap">{body}</span>
     </div>
   );
+}
+
+function formatTime(ts: number): string {
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }

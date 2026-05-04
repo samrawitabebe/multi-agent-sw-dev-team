@@ -160,6 +160,7 @@ async def stream_sdlc_workflow(
     project_name: str,
     *,
     mode: Mode | None = None,
+    session_id: str | None = None,
     hitl_resolver: HitlResolver = terminal_hitl_prompt,
 ) -> AsyncGenerator:
     setup_observability()
@@ -174,7 +175,7 @@ async def stream_sdlc_workflow(
             if event.type == "request_info":
                 pending[event.request_id] = await hitl_resolver(event.data)
 
-    with workflow_run_span():
+    with workflow_run_span(session_id):
         try:
             async for ev in drive(workflow.run(requirement, stream=True)):
                 yield ev

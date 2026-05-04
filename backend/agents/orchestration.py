@@ -151,13 +151,15 @@ class End(Executor):
         self,
         project_name: str,
         repo,
-        deploy_dir: Path = Path("./deploy"),
+        deploy_dir: Path | None = None,
         id: str | None = None,
     ):
+        from config import DEPLOY_DIR
+
         super().__init__(id=id or "end")
         self._project_name = project_name
         self._repo = repo
-        self._deploy_dir = deploy_dir
+        self._deploy_dir = deploy_dir or DEPLOY_DIR
 
     @handler
     async def finalize(self, data: DeploymentStatus | HitlDecision, ctx: WorkflowContext) -> None:

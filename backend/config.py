@@ -15,6 +15,8 @@ MEM0_API_KEY = os.getenv("MEM0_API_KEY")
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 GITHUB_OWNER = os.getenv("GITHUB_OWNER")
 SDLC_MODE = os.getenv("SDLC_MODE", "local")
+LANGFUSE_HOST = os.getenv("LANGFUSE_HOST")
+LANGFUSE_PROJECT_ID = os.getenv("LANGFUSE_PROJECT_ID")
 
 if not all([OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL_NAME]):
     raise ValueError(
@@ -22,9 +24,13 @@ if not all([OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL_NAME]):
     )
 
 BASE_DIR = Path(__file__).parent
-STANDARDS_PATH = Path(os.getenv("STANDARDS_PATH", str(BASE_DIR / "standards.md")))
-CHECKPOINT_DIR = Path(os.getenv("CHECKPOINT_DIR", str(BASE_DIR / ".checkpoints")))
-repo = Repository(str(BASE_DIR / "repo"))
+PROJECT_ROOT = BASE_DIR.parent
+STANDARDS_DIR = Path(os.getenv("STANDARDS_DIR", str(BASE_DIR / "standards")))
+DEFAULT_STANDARDS_FILE = "_default.md"
+CHECKPOINT_DIR = Path(os.getenv("CHECKPOINT_DIR", str(PROJECT_ROOT / ".checkpoints")))
+DEPLOY_DIR = Path(os.getenv("DEPLOY_DIR", str(PROJECT_ROOT / "deploy")))
+REPO_DIR = Path(os.getenv("REPO_DIR", str(PROJECT_ROOT / "repo")))
+repo = Repository(str(REPO_DIR))
 repo.init_repo()
 
 CODER_MODEL = os.getenv("CODER_MODEL", "coder")

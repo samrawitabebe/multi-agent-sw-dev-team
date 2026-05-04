@@ -3,8 +3,9 @@ import json
 from fastapi import APIRouter, HTTPException
 from sse_starlette.sse import EventSourceResponse
 
+import standards_store
 from api import runs
-from api.schemas import HitlSubmission, StartRunRequest, StartRunResponse
+from api.schemas import HitlSubmission, StandardsBody, StandardsResponse, StartRunRequest, StartRunResponse
 
 router = APIRouter(prefix="/api")
 
@@ -13,6 +14,22 @@ router = APIRouter(prefix="/api")
 async def start_run(req: StartRunRequest) -> StartRunResponse:
     run = runs.start(project_name=req.project_name, requirement=req.requirement, mode=req.mode)
     return StartRunResponse(run_id=run.id)
+
+
+@router.get("/runs/{run_id}")
+async def get_run(run_id: str) -> dict:
+    run = runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+    return {
+        "run_id": run.id,
+        "project_name": run.project_name,
+        "requirement": run.requirement,
+        "mode": run.mode,
+        "session_id": run.session_id,
+        "trace_url": run.trace_url,
+        "finished": run.finished,
+    }
 
 
 @router.get("/runs/{run_id}/events")
@@ -43,3 +60,15 @@ async def resolve_hitl(run_id: str, body: HitlSubmission) -> dict:
     if not accepted:
         raise HTTPException(status_code=409, detail="HITL request not pending or already resolved.")
     return {"status": "accepted"}
+
+
+@router.get("/standards", response_model=StandardsResponse)
+async def get_standards(project: str | None = None) -> StandardsResponse:
+    content, scope = standards_store.read(project)
+    return StandardsResponse(content=content, scope=scope, project=project)
+
+
+@router.put("/standards", response_model=StandardsResponse)
+async def put_standards(body: StandardsBody, project: str | None = None) -> StandardsResponse:
+    standards_store.write(project, body.content)
+    return StandardsResponse(content=body.content, scope="project" if project else "default", project=project)

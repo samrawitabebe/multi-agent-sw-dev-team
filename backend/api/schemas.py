@@ -20,6 +20,16 @@ class HitlSubmission(BaseModel):
     guidance: str | None = None
 
 
+class StandardsBody(BaseModel):
+    content: str
+
+
+class StandardsResponse(BaseModel):
+    content: str
+    scope: Literal["project", "default", "empty"]
+    project: str | None = None
+
+
 class EventEnvelope(BaseModel):
     type: str
     payload: dict[str, Any] = Field(default_factory=dict)

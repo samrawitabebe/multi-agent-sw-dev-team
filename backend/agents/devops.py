@@ -5,7 +5,7 @@ from agent_framework import WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
 from agents.base import SdlcExecutor
-from config import GITHUB_OWNER, GITHUB_TOKEN, repo
+from config import DEPLOY_DIR, GITHUB_OWNER, GITHUB_TOKEN, repo
 from memory.project import ProjectMemory
 from models import DeploymentStatus, QAFeedback, WorkflowState
 from prompts import get_prompt
@@ -18,8 +18,7 @@ from utils.logging import log
 from utils.state import get_workflow_state
 from utils.text import slug
 
-# Deploy task settings — match the deploy.yml that devops-configure-task generates.
-DEPLOY_OUTPUT_DIR = Path("./deploy")
+DEPLOY_OUTPUT_DIR = DEPLOY_DIR
 DEPLOY_WORKFLOW_FILE = "deploy.yml"
 DEPLOY_ARTIFACT_NAME = "docker-image"
 DOCKER_BUILD_TIMEOUT = 240

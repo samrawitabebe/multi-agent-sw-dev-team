@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { submitHitl, subscribeRun, type RunEvent } from "../api";
+import { fetchRun, submitHitl, subscribeRun, type RunEvent, type RunInfo } from "../api";
 import { EventRow } from "./EventRow";
 import { HitlPrompt } from "./HitlPrompt";
 
@@ -11,9 +11,12 @@ export function RunView({ runId, onReset }: Props) {
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [pendingHitl, setPendingHitl] = useState<HitlEvent | null>(null);
   const [done, setDone] = useState(false);
+  const [info, setInfo] = useState<RunInfo | null>(null);
+  const [now, setNow] = useState(Date.now());
   const feedRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    fetchRun(runId).then(setInfo).catch(console.error);
     const close = subscribeRun(runId, (event) => {
       setEvents((prev) => [...prev, event]);
       if (event.type === "hitl_request") setPendingHitl(event);
@@ -25,6 +28,23 @@ export function RunView({ runId, onReset }: Props) {
   useEffect(() => {
     feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
   }, [events.length]);
+
+  useEffect(() => {
+    if (done) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [done]);
+
+  const lastEvent = events[events.length - 1];
+  const lastTs = lastEvent?.ts ? lastEvent.ts * 1000 : null;
+  const sinceLast = lastTs ? Math.max(0, Math.floor((now - lastTs) / 1000)) : 0;
+  const lastExecutor = [...events]
+    .reverse()
+    .find((e) => e.type === "executor_invoked" || e.type === "executor_completed");
+  const currentAgent =
+    lastExecutor && lastExecutor.type === "executor_invoked"
+      ? lastExecutor.executor_id
+      : null;
 
   async function handleHitl(payload: {
     request_id: string;
@@ -40,7 +60,9 @@ export function RunView({ runId, onReset }: Props) {
     ? { dot: "bg-emerald-500", label: "Complete" }
     : pendingHitl
       ? { dot: "bg-amber-500", label: "Awaiting your decision" }
-      : { dot: "bg-blue-500 animate-pulse", label: "Running" };
+      : currentAgent
+        ? { dot: "bg-blue-500 animate-pulse", label: `Running · ${currentAgent}` }
+        : { dot: "bg-blue-500 animate-pulse", label: "Running" };
 
   return (
     <div className="flex flex-col gap-5">
@@ -49,15 +71,32 @@ export function RunView({ runId, onReset }: Props) {
           <div className="flex items-center gap-2">
             <span className={`h-2 w-2 rounded-full ${status.dot}`} />
             <span className="text-sm font-medium text-slate-700">{status.label}</span>
+            {!done && lastTs && (
+              <span className="text-xs text-slate-400">
+                · last event {formatAgo(sinceLast)}
+              </span>
+            )}
           </div>
           <h1 className="mt-1 truncate font-mono text-sm text-slate-500">run · {runId}</h1>
         </div>
-        <button
-          onClick={onReset}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-        >
-          New run
-        </button>
+        <div className="flex items-center gap-2">
+          {info?.trace_url && (
+            <a
+              href={info.trace_url}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+            >
+              View in Langfuse ↗
+            </a>
+          )}
+          <button
+            onClick={onReset}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+          >
+            New run
+          </button>
+        </div>
       </div>
 
       {pendingHitl && <HitlPrompt event={pendingHitl} onSubmit={handleHitl} />}
@@ -77,4 +116,12 @@ export function RunView({ runId, onReset }: Props) {
       </div>
     </div>
   );
+}
+
+function formatAgo(s: number): string {
+  if (s < 1) return "just now";
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return r ? `${m}m ${r}s ago` : `${m}m ago`;
 }

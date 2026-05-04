@@ -28,7 +28,8 @@ class SdlcAgent(ABC):
     def _standards(self) -> str:
         if not self._load_standards:
             return ""
-        return load_project_standards(self.__class__.__name__)
+        project_name = self._memory.project_name if self._memory else None
+        return load_project_standards(self.__class__.__name__, project_name)
 
     @abstractmethod
     def _agent_name(self) -> str: ...

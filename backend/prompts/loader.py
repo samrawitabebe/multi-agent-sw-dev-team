@@ -33,10 +33,11 @@ def get_prompt(name: str, version: int | None = None, variables: dict | None = N
     )
 
 
-def load_project_standards(caller: str) -> str:
-    from config import STANDARDS_PATH
+def load_project_standards(caller: str, project_name: str | None = None) -> str:
+    from standards_store import resolve_path
 
-    if STANDARDS_PATH.exists():
-        return STANDARDS_PATH.read_text(encoding="utf-8").strip()
-    log.warning(f"{caller}: standards.md not found — proceeding without project constitution.")
+    path = resolve_path(project_name)
+    if path.exists():
+        return path.read_text(encoding="utf-8").strip()
+    log.warning(f"{caller}: no standards file found — proceeding without project constitution.")
     return ""

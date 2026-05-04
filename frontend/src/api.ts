@@ -1,6 +1,6 @@
 export type HitlOption = { label: string; description: string };
 
-export type RunEvent =
+export type RunEvent = (
   | { type: "executor_invoked"; executor_id: string }
   | { type: "executor_completed"; executor_id: string; data: string }
   | { type: "executor_failed"; executor_id: string; error: string }
@@ -16,7 +16,18 @@ export type RunEvent =
       options: HitlOption[];
       guidance_prompt: string | null;
     }
-  | { type: "done" };
+  | { type: "done" }
+) & { ts?: number };
+
+export type RunInfo = {
+  run_id: string;
+  project_name: string;
+  requirement: string;
+  mode: Mode;
+  session_id: string;
+  trace_url: string | null;
+  finished: boolean;
+};
 
 // Other event types from the framework (started, status, superstep_*, ...) are
 // tolerated at runtime but ignored by the UI.
@@ -67,4 +78,34 @@ export async function submitHitl(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`submitHitl failed: ${res.status}`);
+}
+
+export async function fetchRun(runId: string): Promise<RunInfo> {
+  const res = await fetch(`/api/runs/${runId}`);
+  if (!res.ok) throw new Error(`fetchRun failed: ${res.status}`);
+  return (await res.json()) as RunInfo;
+}
+
+export type StandardsResponse = {
+  content: string;
+  scope: "project" | "default" | "empty";
+  project: string | null;
+};
+
+export async function fetchStandards(project?: string): Promise<StandardsResponse> {
+  const url = project ? `/api/standards?project=${encodeURIComponent(project)}` : "/api/standards";
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`fetchStandards failed: ${res.status}`);
+  return (await res.json()) as StandardsResponse;
+}
+
+export async function saveStandards(content: string, project?: string): Promise<StandardsResponse> {
+  const url = project ? `/api/standards?project=${encodeURIComponent(project)}` : "/api/standards";
+  const res = await fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+  if (!res.ok) throw new Error(`saveStandards failed: ${res.status}`);
+  return (await res.json()) as StandardsResponse;
 }

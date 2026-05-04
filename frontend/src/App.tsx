@@ -1,9 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { fetchRun } from "./api";
 import { RunView } from "./components/RunView";
+import { StandardsModal } from "./components/StandardsModal";
 import { StartForm } from "./components/StartForm";
 
 export default function App() {
   const [runId, setRunId] = useState<string | null>(null);
+  const [activeProject, setActiveProject] = useState<string | null>(null);
+  const [standardsOpen, setStandardsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!runId) {
+      setActiveProject(null);
+      return;
+    }
+    fetchRun(runId).then((r) => setActiveProject(r.project_name)).catch(console.error);
+  }, [runId]);
 
   return (
     <div className="min-h-full bg-gradient-to-br from-slate-50 via-white to-slate-100 text-slate-900">
@@ -13,11 +25,17 @@ export default function App() {
             <div className="grid h-7 w-7 place-items-center rounded-md bg-slate-900 text-xs font-semibold text-white">
               SD
             </div>
-            <span className="text-sm font-semibold tracking-tight">
-              Multi-Agent SDLC
-            </span>
+            <span className="text-sm font-semibold tracking-tight">Multi-Agent SDLC</span>
           </div>
-          <span className="text-xs text-slate-500">Thesis demo</span>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setStandardsOpen(true)}
+              className="rounded-md px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              Standards
+            </button>
+            <span className="text-xs text-slate-500">MUNI</span>
+          </div>
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-6 py-8">
@@ -27,6 +45,12 @@ export default function App() {
           <StartForm onStarted={setRunId} />
         )}
       </main>
+      {standardsOpen && (
+        <StandardsModal
+          onClose={() => setStandardsOpen(false)}
+          initialProject={activeProject}
+        />
+      )}
     </div>
   );
 }
