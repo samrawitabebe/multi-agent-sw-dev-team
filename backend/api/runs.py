@@ -102,8 +102,6 @@ async def submit_hitl(
 
 
 async def subscribe(run: Run) -> AsyncIterator[dict]:
-    """Pull events off the run's queue. Each call gets an independent view —
-    we replay the queue's full backlog by pulling until `_done` sentinel."""
     while True:
         event = await run.queue.get()
         if event is None:

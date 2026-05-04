@@ -607,8 +607,7 @@ Steps:
    owner="{{owner}}", repo="{{repo_name}}", pullNumber={{pr_number}}.
    The response gives you each file's `patch` (unified diff) — fine for
    small modifications, but if you need to verify the COMPLETE content of
-   a file (e.g. confirm that requirements.txt lists every required
-   dependency, or that a config file is well-formed), call
+   a config or dependency-manifest file, call
    `get_file_contents`(owner="{{owner}}", repo="{{repo_name}}", path=<path>,
    ref="<branch from the PR head>") to read the full file.
 

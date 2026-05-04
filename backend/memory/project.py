@@ -120,12 +120,3 @@ class ProjectMemory:
             log.info(f"ProjectMemory: persisted project notes for '{self.project_name}'.")
         except Exception as e:
             log.warning(f"ProjectMemory: persist failed ({e})")
-
-    async def reset(self) -> None:
-        if not self._enabled:
-            return
-        try:
-            await self._client.delete_all(user_id=self._user_id)
-            log.info(f"ProjectMemory: cleared memories for '{self._user_id}'")
-        except Exception as e:
-            log.warning(f"ProjectMemory: reset failed ({e})")
