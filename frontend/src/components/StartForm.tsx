@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { startRun, type Mode } from "../api";
+import { useEffect, useState } from "react";
+import { checkProject, fetchProjects, startRun, type Mode, type ProjectCheck } from "../api";
 
 type ProjectKind = "new" | "existing";
 type Props = { onStarted: (runId: string) => void };
@@ -11,6 +11,38 @@ export function StartForm({ onStarted }: Props) {
   const [requirement, setRequirement] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [knownProjects, setKnownProjects] = useState<string[] | null>(null);
+  const [check, setCheck] = useState<ProjectCheck | null>(null);
+
+  useEffect(() => {
+    if (kind !== "existing") return;
+    fetchProjects()
+      .then(setKnownProjects)
+      .catch((e) => console.error("fetchProjects:", e));
+  }, [kind]);
+
+  useEffect(() => {
+    const name = projectName.trim();
+    if (!name) {
+      setCheck(null);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      checkProject(name, mode)
+        .then((r) => {
+          if (!cancelled) setCheck(r);
+        })
+        .catch(() => {
+          if (!cancelled) setCheck(null);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [projectName, mode]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -29,6 +61,8 @@ export function StartForm({ onStarted }: Props) {
       setSubmitting(false);
     }
   }
+
+  const hint = renderHint(kind, mode, check);
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -49,23 +83,53 @@ export function StartForm({ onStarted }: Props) {
             { value: "existing", label: "Continue existing" },
           ]}
           value={kind}
-          onChange={(v) => setKind(v as ProjectKind)}
+          onChange={(v) => {
+            setKind(v as ProjectKind);
+            setProjectName("");
+            setCheck(null);
+          }}
         />
 
         <label className="mt-5 flex flex-col gap-1">
           <span className="text-sm font-medium text-slate-700">Project name</span>
-          <input
-            required
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-            placeholder={kind === "new" ? "my-todo-api" : "my-existing-api"}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-inner outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
-          />
-          <span className="text-xs text-slate-500">
-            {kind === "existing"
-              ? "Reuses memory and (in integrated mode) the existing GitHub repo."
-              : "A fresh project. Pick something memorable — you can continue it later by reusing the name."}
-          </span>
+          {kind === "existing" ? (
+            knownProjects === null ? (
+              <input
+                disabled
+                value="Loading…"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-400"
+              />
+            ) : knownProjects.length === 0 ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                No previous projects found. Start a new one instead.
+              </div>
+            ) : (
+              <select
+                required
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-inner outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
+              >
+                <option value="" disabled>
+                  Select a project…
+                </option>
+                {knownProjects.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            )
+          ) : (
+            <input
+              required
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              placeholder="my-todo-api"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-inner outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
+            />
+          )}
+          {hint && <span className={`text-xs ${hint.tone}`}>{hint.text}</span>}
         </label>
 
         <label className="mt-4 flex flex-col gap-1">
@@ -112,7 +176,7 @@ export function StartForm({ onStarted }: Props) {
 
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || (kind === "existing" && !projectName)}
           className="mt-6 w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50"
         >
           {submitting ? "Starting…" : kind === "existing" ? "Continue project" : "Start build"}
@@ -120,6 +184,33 @@ export function StartForm({ onStarted }: Props) {
       </form>
     </div>
   );
+}
+
+function renderHint(
+  kind: ProjectKind,
+  mode: Mode,
+  check: ProjectCheck | null,
+): { text: string; tone: string } | null {
+  if (!check) {
+    return kind === "new"
+      ? { text: "Pick a memorable name — you can continue this project later.", tone: "text-slate-500" }
+      : null;
+  }
+
+  if (mode === "integrated") {
+    if (check.github_exists === true) {
+      return { text: "✓ GitHub repo found — agents will reuse it.", tone: "text-emerald-700" };
+    }
+    if (check.github_exists === false) {
+      return { text: "+ GitHub repo will be created on first push.", tone: "text-slate-500" };
+    }
+    return { text: "GitHub status unknown (no token, network error, or owner not set).", tone: "text-slate-500" };
+  }
+
+  if (check.has_local) {
+    return { text: "✓ Prior local artifacts found — agents will inherit memory and standards.", tone: "text-emerald-700" };
+  }
+  return { text: "No prior local artifacts — first run for this name.", tone: "text-slate-500" };
 }
 
 function Segmented<T extends string>({

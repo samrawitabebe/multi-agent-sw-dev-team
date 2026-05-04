@@ -15,9 +15,13 @@ def _sanitise(project_name: str) -> str:
 
 
 class ProjectMemory:
-    def __init__(self, project_name: str):
+    def __init__(self, project_name: str, mode: str = "local"):
+        # Memory is scoped by (project, mode) — local and integrated worlds
+        # diverge (different repos, different commit histories), so we keep
+        # them as separate mem0 user_ids to avoid cross-mode hallucinations.
         self.project_name = project_name
-        self._user_id = _sanitise(project_name)
+        self.mode = mode
+        self._user_id = _sanitise(f"{project_name}--{mode}")
         self._client = None
         self._enabled = False
         self._init()

@@ -108,6 +108,27 @@ export type Artifacts = {
   tar: { available: boolean; size: number; url: string | null };
 };
 
+export type ProjectCheck = {
+  project: string;
+  has_local: boolean;
+  github_exists: boolean | null;
+};
+
+export async function fetchProjects(): Promise<string[]> {
+  const res = await fetch("/api/projects");
+  if (!res.ok) throw new Error(`fetchProjects failed: ${res.status}`);
+  const data = (await res.json()) as { projects: string[] };
+  return data.projects;
+}
+
+export async function checkProject(project: string, mode: Mode): Promise<ProjectCheck> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(project)}/check?mode=${mode}`,
+  );
+  if (!res.ok) throw new Error(`checkProject failed: ${res.status}`);
+  return (await res.json()) as ProjectCheck;
+}
+
 export async function fetchArtifacts(project: string): Promise<Artifacts> {
   const res = await fetch(`/api/projects/${encodeURIComponent(project)}/artifacts`);
   if (!res.ok) throw new Error(`fetchArtifacts failed: ${res.status}`);

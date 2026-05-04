@@ -121,7 +121,7 @@ def _build_default_workflow(project_name: str, mode: Mode):
 
     client = openai_client()
     developer_client = openai_client(model=CODER_MODEL)
-    memory = ProjectMemory(project_name=project_name)
+    memory = ProjectMemory(project_name=project_name, mode=mode)
 
     product_owner = ProductOwner(client=client, memory=memory)
     manager = BacklogManager()
