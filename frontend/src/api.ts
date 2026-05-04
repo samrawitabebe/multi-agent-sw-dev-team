@@ -6,6 +6,8 @@ export type RunEvent = (
   | { type: "executor_failed"; executor_id: string; error: string }
   | { type: "error"; executor_id: string | null; error: string }
   | { type: "warning"; executor_id: string | null; message: string }
+  | { type: "log"; module: string; level: string; message: string }
+  | { type: "trace_ready"; trace_url: string }
   | {
       type: "hitl_request";
       request_id: string;
@@ -97,6 +99,18 @@ export async function fetchStandards(project?: string): Promise<StandardsRespons
   const res = await fetch(url);
   if (!res.ok) throw new Error(`fetchStandards failed: ${res.status}`);
   return (await res.json()) as StandardsResponse;
+}
+
+export type Artifacts = {
+  project: string;
+  report: string | null;
+  tar: { available: boolean; size: number; url: string | null };
+};
+
+export async function fetchArtifacts(project: string): Promise<Artifacts> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/artifacts`);
+  if (!res.ok) throw new Error(`fetchArtifacts failed: ${res.status}`);
+  return (await res.json()) as Artifacts;
 }
 
 export async function saveStandards(content: string, project?: string): Promise<StandardsResponse> {

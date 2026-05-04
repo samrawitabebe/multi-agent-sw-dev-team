@@ -103,6 +103,7 @@ class HitlDecision(BaseModel):
 class WorkflowState(BaseModel):
     current_story: UserStory | None = None
     pending_stories: list[UserStory] = Field(default_factory=list)
+    total_stories: int = 0
     pending_backlog: Backlog | None = None
     pending_goal: str | None = None
     artifact: CodeIncrement | None = None

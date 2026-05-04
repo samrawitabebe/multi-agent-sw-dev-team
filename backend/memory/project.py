@@ -52,7 +52,11 @@ class ProjectMemory:
 
     async def _load_existing_notes(self) -> str:
         try:
-            results = await self._client.get_all(user_id=self._user_id)
+            results = await self._client.get_all(
+                filters={"AND": [{"user_id": self._user_id}]},
+                page=1,
+                page_size=100,
+            )
         except Exception as e:
             log.warning(f"ProjectMemory: could not load existing notes ({e}).")
             return ""

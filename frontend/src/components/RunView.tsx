@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchRun, submitHitl, subscribeRun, type RunEvent, type RunInfo } from "../api";
+import { ArtifactsPanel } from "./ArtifactsPanel";
 import { EventRow } from "./EventRow";
 import { HitlPrompt } from "./HitlPrompt";
 
@@ -21,6 +22,9 @@ export function RunView({ runId, onReset }: Props) {
       setEvents((prev) => [...prev, event]);
       if (event.type === "hitl_request") setPendingHitl(event);
       if (event.type === "done") setDone(true);
+      if (event.type === "trace_ready") {
+        setInfo((prev) => (prev ? { ...prev, trace_url: event.trace_url } : prev));
+      }
     });
     return close;
   }, [runId]);
@@ -103,7 +107,7 @@ export function RunView({ runId, onReset }: Props) {
 
       <div
         ref={feedRef}
-        className="h-[60vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+        className="h-[55vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
       >
         <div className="flex flex-col gap-1.5">
           {events.length === 0 && (
@@ -114,6 +118,8 @@ export function RunView({ runId, onReset }: Props) {
           ))}
         </div>
       </div>
+
+      {done && info && <ArtifactsPanel project={info.project_name} />}
     </div>
   );
 }

@@ -35,6 +35,7 @@ class BacklogManager(Executor):
         if isinstance(incoming, Backlog):
             log.info(f"Backlog received: {len(incoming.stories)} stories.")
             state.pending_stories = list(incoming.stories)
+            state.total_stories = len(incoming.stories)
 
         if isinstance(incoming, QAFeedback):
             if state.current_story:
@@ -47,6 +48,7 @@ class BacklogManager(Executor):
                         details=incoming.feedback,
                     )
                 )
+                log.info(f"Completed story {self._story_progress(state)}: {state.current_story.title}")
             self._reset_per_story(state)
 
         if isinstance(incoming, DeploymentStatus):
@@ -60,10 +62,11 @@ class BacklogManager(Executor):
                         details=incoming.details,
                     )
                 )
+                progress = self._story_progress(state)
                 if incoming.status == "SKIPPED":
-                    log.warning(f"Story skipped: {incoming.details}")
+                    log.warning(f"Skipped story {progress}: {state.current_story.title} — {incoming.details}")
                 elif incoming.status == "FAILED":
-                    log.error(f"Story failed: {incoming.details}")
+                    log.error(f"Failed story {progress}: {state.current_story.title} — {incoming.details}")
                 elif incoming.status == "ABORTED":
                     set_workflow_state(ctx, state)
                     await ctx.send_message(incoming)
@@ -113,7 +116,9 @@ class BacklogManager(Executor):
         current_story = state.pending_stories.pop(0)
         state.current_story = current_story
         set_workflow_state(ctx, state)
-        log.info(f"Starting work on: {current_story.title}")
+        total = state.total_stories or len(state.deployment_log) + len(state.pending_stories) + 1
+        story_number = len(state.deployment_log) + 1
+        log.info(f"Starting story {story_number}/{total}: {current_story.title}")
         await ctx.send_message(current_story)
 
     @handler
@@ -134,6 +139,11 @@ class BacklogManager(Executor):
             return
         log.info("BacklogManager: final delivery approved — triggering DevOps deploy.")
         await ctx.send_message(QAFeedback(is_approved=True, feedback="Final delivery approved by human."))
+
+    @staticmethod
+    def _story_progress(state) -> str:
+        total = state.total_stories or len(state.deployment_log) + len(state.pending_stories)
+        return f"{len(state.deployment_log)}/{total}"
 
     @staticmethod
     def _reset_per_story(state) -> None:

@@ -30,21 +30,23 @@ def setup_observability():
 
 @contextmanager
 def workflow_run_span(session_id: str | None = None):
+    """Yields (session_id, trace_id_hex) once the otel span is active."""
     tracer = otel_trace.get_tracer("sdlc-workflow")
     sid = session_id or str(uuid.uuid4())
     with tracer.start_as_current_span("sdlc-workflow-run") as span:
+        trace_id_hex = format(span.get_span_context().trace_id, "032x")
         span.set_attribute("langfuse.session_id", sid)
         span.set_attribute("gen_ai.conversation.id", sid)
-        yield sid
+        yield sid, trace_id_hex
 
 
-def langfuse_session_url(session_id: str) -> str | None:
+def langfuse_trace_url(trace_id_hex: str) -> str | None:
     from config import LANGFUSE_HOST, LANGFUSE_PROJECT_ID
 
     if not (LANGFUSE_HOST and LANGFUSE_PROJECT_ID):
         return None
     host = LANGFUSE_HOST.rstrip("/")
-    return f"{host}/project/{LANGFUSE_PROJECT_ID}/sessions/{session_id}"
+    return f"{host}/project/{LANGFUSE_PROJECT_ID}/traces?peek={trace_id_hex}"
 
 
 def record_hitl_span(original: HitlRequest, response: HitlDecision) -> None:

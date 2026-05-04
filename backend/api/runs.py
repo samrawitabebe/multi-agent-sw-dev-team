@@ -1,13 +1,38 @@
 import asyncio
+import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from models import HitlDecision, HitlRequest
-from tracing import langfuse_session_url
+from tracing import langfuse_trace_url
 from utils.logging import log
 from workflow import stream_sdlc_workflow
+
+_active_run: "Run | None" = None
+
+
+class _RunLogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        run = _active_run
+        if run is None or record.levelno < logging.INFO:
+            return
+        try:
+            run.queue.put_nowait(
+                {
+                    "type": "log",
+                    "ts": time.time(),
+                    "module": getattr(record, "filename", "") or record.name,
+                    "level": record.levelname.lower(),
+                    "message": record.getMessage(),
+                }
+            )
+        except Exception:
+            pass
+
+
+log.addHandler(_RunLogHandler())
 
 
 @dataclass
@@ -46,7 +71,7 @@ def start(project_name: str, requirement: str, mode: str) -> Run:
         requirement=requirement,
         mode=mode,
         session_id=session_id,
-        trace_url=langfuse_session_url(session_id),
+        trace_url=None,
     )
     _runs[run_id] = run
     run.task = asyncio.create_task(_drive_run(run))
@@ -107,12 +132,25 @@ async def _drive_run(run: Run) -> None:
         decision = await fut
         return decision
 
+    def on_trace(trace_id: str) -> None:
+        run.trace_url = langfuse_trace_url(trace_id)
+        if run.trace_url:
+            try:
+                run.queue.put_nowait(
+                    {"type": "trace_ready", "ts": time.time(), "trace_url": run.trace_url}
+                )
+            except Exception:
+                pass
+
+    global _active_run
+    _active_run = run
     try:
         async for event in stream_sdlc_workflow(
             run.requirement,
             run.project_name,
             mode=run.mode,
             session_id=run.session_id,
+            on_trace=on_trace,
             hitl_resolver=resolver,  # type: ignore[arg-type]
         ):
             await run.queue.put(_serialise_event(event))
@@ -121,6 +159,8 @@ async def _drive_run(run: Run) -> None:
         log.error(f"Run {run.id} failed: {e}", exc_info=True)
         await run.queue.put({"type": "error", "message": str(e), "ts": time.time()})
     finally:
+        if _active_run is run:
+            _active_run = None
         run.finished = True
         await run.queue.put(None)
 
