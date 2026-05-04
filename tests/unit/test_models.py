@@ -15,7 +15,10 @@ def test_workflow_state_defaults():
     state = WorkflowState()
     assert state.current_story is None
     assert state.revision_count == 0
-    assert state.max_revisions == 3
+    assert state.consecutive_rejection_threshold == 2
+    assert state.bug_fix_count == 0
+    assert state.max_bug_fixes == 3
+    assert state.qa_feedback_history == []
     assert state.pending_stories == []
     assert state.hitl_decisions == []
     assert state.artifact is None

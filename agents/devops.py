@@ -1,3 +1,5 @@
+import re
+import tempfile
 from pathlib import Path
 
 from agent_framework import WorkflowContext, handler
@@ -6,9 +8,12 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from agents.base import SdlcExecutor
 from config import GITHUB_OWNER, repo
 from github_repository import GithubRepository
-from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
-from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest, QAFeedback
+from models import DeploymentRecord, DeploymentStatus, QAFeedback, WorkflowState
+from sandbox.executor import _docker_available, _run, _write_tree
+from sandbox.models import ExecutionPlan
+from sandbox.profiles import detect_profile, plan_from_profile
+from utils.deployment_report import render_report
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state
@@ -17,9 +22,11 @@ from utils.state import get_workflow_state
 DEPLOY_OUTPUT_DIR = Path("./deploy")
 DEPLOY_WORKFLOW_FILE = "deploy.yml"
 DEPLOY_ARTIFACT_NAME = "docker-image"
+DOCKER_BUILD_TIMEOUT = 240
+DOCKER_SAVE_TIMEOUT = 60
 
 
-class DevOps(SdlcExecutor, HitlMixin):
+class DevOps(SdlcExecutor):
     def __init__(
         self,
         memory: ProjectMemory,
@@ -79,51 +86,108 @@ class DevOps(SdlcExecutor, HitlMixin):
     async def deploy(
         self,
         review: QAFeedback,
-        ctx: WorkflowContext[DeploymentStatus | QAFeedback | HitlRequest],
+        ctx: WorkflowContext[DeploymentStatus],
     ) -> None:
+        state = get_workflow_state(ctx)
         if self._repo_name:
             status = await self._deploy_integrated()
-            await ctx.send_message(status)
-            return
-        await self._deploy_local_hitl(ctx)
+        else:
+            status = await self._deploy_local_image(state)
 
-    async def _deploy_local_hitl(self, ctx: WorkflowContext[DeploymentStatus | QAFeedback | HitlRequest]) -> None:
-        state = get_workflow_state(ctx)
-        artifact = state.artifact
+        if status.status == "SUCCESS":
+            await self._memory.store(state)
 
-        if not artifact:
-            log.error("DevOps: no artifact found in state. Aborting.")
-            await ctx.send_message(
-                DeploymentStatus(environment="local", status="FAILED", details="No artifact to deploy.")
+        await ctx.send_message(status)
+
+    async def _deploy_local_image(self, state: WorkflowState) -> DeploymentStatus:
+        tree = repo.read_main_tree()
+        if not tree:
+            return DeploymentStatus(
+                environment="local", status="FAILED", details="repo/main is empty — nothing to package."
             )
-            return
 
-        story_title = state.current_story.title if state.current_story else "Unknown"
-        revision_note = f"{state.revision_count} revision(s) needed" if state.revision_count > 0 else "first attempt"
-        smoke_summary = "(no execution result)"
-        if state.execution_result:
-            lines = state.execution_result.smoke_output.splitlines()
-            smoke_summary = "; ".join(line for line in lines if line.startswith("SMOKE")) or "(smoke tests skipped)"
+        if not await _docker_available():
+            return DeploymentStatus(environment="local", status="FAILED", details="Docker daemon is not available.")
 
-        await ctx.send_message(
-            HitlRequest(
-                return_to="DevOps",
-                agent="DevOps",
-                reason="Ready to merge story to main branch.",
-                context={
-                    "Story": story_title,
-                    "Effort": revision_note,
-                    "Smoke results": smoke_summary,
-                    "Files changed": f"+{len(artifact.patch.added)} added, ~{len(artifact.patch.modified)} modified, -{len(artifact.patch.deleted)} deleted",
-                },
-                options=[
-                    HitlOption(label=HitlLabel.DEPLOY, description="Merge this story to main branch"),
-                    HitlOption(label=HitlLabel.REJECT, description="Send back to Developer for more work"),
-                    HitlOption(label=HitlLabel.SKIP, description="Skip this story without deploying"),
-                    HitlOption(label=HitlLabel.ABORT, description="Stop the workflow entirely"),
-                ],
+        profile = detect_profile(tree)
+        plan = plan_from_profile(tree, profile)
+        if not plan.has_server and not plan.start_cmd:
+            return DeploymentStatus(
+                environment="local",
+                status="FAILED",
+                details="No runnable entry point detected in main — cannot build a deployable image.",
             )
+
+        DEPLOY_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        tag = f"app-{self._slug(self._memory.project_name)}:deploy"
+        tar_path = DEPLOY_OUTPUT_DIR / f"{self._slug(self._memory.project_name)}.tar"
+
+        report = self._render_image_report(state, tag, tar_path, plan)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            workdir = Path(tmpdir) / "build"
+            workdir.mkdir()
+            _write_tree(tree, workdir)
+            (workdir / "Dockerfile").write_text(self._render_dockerfile(plan), encoding="utf-8")
+            (workdir / "DEPLOYMENT_REPORT.md").write_text(report, encoding="utf-8")
+
+            log.info(f"DevOps: building local image '{tag}'...")
+            code, output = await _run("docker", "build", "-t", tag, ".", cwd=workdir, timeout=DOCKER_BUILD_TIMEOUT)
+            if code != 0:
+                return DeploymentStatus(
+                    environment="local",
+                    status="FAILED",
+                    details=f"docker build failed (exit {code}):\n{output[-1500:]}",
+                )
+
+            log.info(f"DevOps: saving image to {tar_path}...")
+            code, output = await _run("docker", "save", "-o", str(tar_path), tag, timeout=DOCKER_SAVE_TIMEOUT)
+            if code != 0:
+                return DeploymentStatus(
+                    environment="local",
+                    status="FAILED",
+                    details=f"docker save failed (exit {code}):\n{output[-1500:]}",
+                )
+
+        details = (
+            f"Image saved to {tar_path}.\n"
+            f"  1. Load:  docker load -i {tar_path}\n"
+            f"  2. Run:   docker run --rm -p {plan.port}:{plan.port} {tag}\n"
+            f"  3. Hit:   curl http://localhost:{plan.port}/"
         )
+        log.info(f"DevOps: local image ready —\n{details}")
+        return DeploymentStatus(environment="local", status="SUCCESS", details=details)
+
+    @staticmethod
+    def _slug(name: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "app"
+
+    def _render_image_report(self, state: WorkflowState, tag: str, tar_path: Path, plan: ExecutionPlan) -> str:
+        log_for_image = list(state.deployment_log)
+        if state.current_story:
+            log_for_image.append(
+                DeploymentRecord(
+                    story_title=state.current_story.title,
+                    story_description=state.current_story.description,
+                    acceptance_criteria=list(state.current_story.acceptance_criteria),
+                    status="SUCCESS",
+                    details="Built into this image.",
+                )
+            )
+        return render_report(
+            project_name=self._memory.project_name,
+            log=log_for_image,
+            image_tag=tag,
+            tar_path=tar_path,
+            port=plan.port,
+            test_cmd=plan.test_cmd,
+        )
+
+    @staticmethod
+    def _render_dockerfile(plan: ExecutionPlan) -> str:
+        install = plan.install_cmd or "true"
+        cmd = plan.start_cmd or "python -c \"print('no start command configured')\""
+        return f"FROM {plan.docker_image}\nWORKDIR /app\nCOPY . .\nRUN {install}\nEXPOSE {plan.port}\nCMD {cmd}\n"
 
     async def _deploy_integrated(self) -> DeploymentStatus:
         """Trigger deploy.yml, wait for completion, download the docker-image
@@ -172,36 +236,3 @@ class DevOps(SdlcExecutor, HitlMixin):
         )
         log.info(f"DevOps: deployment ready —\n{details}")
         return DeploymentStatus(environment="local", status="SUCCESS", details=details)
-
-    @handler
-    async def handle_hitl_decision(
-        self,
-        decision: HitlDecision,
-        ctx: WorkflowContext[DeploymentStatus | QAFeedback],
-    ) -> None:
-        state = get_workflow_state(ctx)
-        artifact = state.artifact
-        story_title = state.current_story.title if state.current_story else "Unknown"
-
-        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="DevOps"):
-            return
-
-        if decision.label == HitlLabel.REJECT:
-            log.info("DevOps: human rejected deployment — sending back to Developer.")
-            await ctx.send_message(
-                QAFeedback(
-                    is_approved=False,
-                    feedback="Human reviewer rejected this story at the deployment gate. Please revise.",
-                )
-            )
-            return
-
-        log.info("Merging verified code into the main branch (local disk)...")
-        commit_slug = repo.commit(artifact.patch, story_title)
-        log.info(f"DevOps: committed as '{commit_slug}'.")
-
-        await self._memory.store(state)
-
-        await ctx.send_message(
-            DeploymentStatus(environment="local", status="SUCCESS", details="Merged code to main branch.")
-        )

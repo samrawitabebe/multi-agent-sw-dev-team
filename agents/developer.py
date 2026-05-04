@@ -24,6 +24,7 @@ from models import (
 from utils.formatters import build_patch_context, format_acceptance_criteria, format_codebase
 from utils.llm_output import last_assistant_text, strip_fence
 from utils.logging import log
+from utils.patches import merge_patches
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
 
@@ -63,10 +64,25 @@ class Developer(SdlcExecutor, HitlMixin):
     def _codebase_section(self) -> str:
         if self._repo_name:
             return ""
-        return (
-            f"Existing Codebase (for reference only — do NOT copy unchanged files):\n"
-            f"{format_codebase(repo.read_main_tree())}"
-        )
+        tree = repo.read_main_tree()
+        if not tree:
+            return ""
+        return f"Existing Codebase (for reference only — do NOT copy unchanged files):\n{format_codebase(tree)}"
+
+    @staticmethod
+    def _qa_history_section(state: WorkflowState) -> str:
+        history = state.qa_feedback_history[:-1]
+        if not history:
+            return ""
+        items = "\n".join(f"- {h}" for h in history)
+        return f"\nPrior QA failures on this story (already addressed in earlier attempts — do not regress):\n{items}\n"
+
+    @staticmethod
+    def _execution_output_section(state: WorkflowState) -> str:
+        execution = state.execution_result
+        if not execution:
+            return ""
+        return f"\nRaw sandbox output (the actual signal QA reacted to — read this before assuming what failed):\n{execution.output}\n"
 
     def _git_steps_section(self, branch: str) -> str:
         if not self._repo_name:
@@ -151,6 +167,8 @@ class Developer(SdlcExecutor, HitlMixin):
                 "description": story.description,
                 "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
                 "feedback": feedback.feedback,
+                "qa_history_section": self._qa_history_section(state),
+                "execution_output_section": self._execution_output_section(state),
                 "guidance_section": self._guidance_section(state),
                 "previous_code": build_patch_context(artifact),
                 "codebase_section": self._codebase_section(),
@@ -217,7 +235,16 @@ class Developer(SdlcExecutor, HitlMixin):
         log_label: str = "patch",
     ) -> None:
         artifact = await self._run_agent(prompt, branch)
-        self._log_patch(artifact, label=log_label)
+        if not self._repo_name and state.artifact is not None:
+            artifact.patch = merge_patches(state.artifact.patch, artifact.patch)
+            log.info(
+                f"Developer: cumulative patch — "
+                f"+{len(artifact.patch.added)} added, "
+                f"~{len(artifact.patch.modified)} modified, "
+                f"-{len(artifact.patch.deleted)} deleted"
+            )
+        else:
+            self._log_patch(artifact, label=log_label)
         state.artifact = artifact
         state.pr_url = artifact.pr_url
         state.human_guidance = None
@@ -252,31 +279,6 @@ class Developer(SdlcExecutor, HitlMixin):
         state.revision_count += 1
         log.info(f"Developer: revision {state.revision_count}: {feedback.feedback[:120]}...")
         set_workflow_state(ctx, state)
-
-        if state.revision_count >= state.max_revisions:
-            if not state.current_story:
-                raise ValueError("Developer: max revisions reached but no current story in state.")
-            log.warning(f"Developer: max revisions ({state.max_revisions}) reached for '{state.current_story.title}'.")
-            await ctx.send_message(
-                HitlRequest(
-                    return_to="Developer",
-                    agent="Developer",
-                    reason=f"Max revisions ({state.max_revisions}) reached without passing Review/QA.",
-                    context={
-                        "Story": state.current_story.title,
-                        "Last feedback": feedback.feedback,
-                        "Revisions so far": str(state.revision_count),
-                    },
-                    options=[
-                        HitlOption(label=HitlLabel.RETRY, description="Give the developer one more attempt"),
-                        HitlOption(label=HitlLabel.GUIDANCE, description="Provide guidance and retry"),
-                        HitlOption(label=HitlLabel.SKIP, description="Skip this story and move to the next"),
-                        HitlOption(label=HitlLabel.ABORT, description="Stop the workflow entirely"),
-                    ],
-                    guidance_prompt="Enter guidance for the developer",
-                )
-            )
-            return
 
         if not state.current_story:
             raise ValueError("Developer: revise_from_reviewer called with no current story in state.")
@@ -328,8 +330,11 @@ class Developer(SdlcExecutor, HitlMixin):
             return
 
         branch = self._resolve_bugfix_branch(state.current_story, state.bug_fix_count)
+        prompt = self._build_bugfix_prompt(feedback, state, branch or "")
+        state.artifact = None
+        set_workflow_state(ctx, state)
         await self._execute_and_emit(
-            prompt=self._build_bugfix_prompt(feedback, state, branch or ""),
+            prompt=prompt,
             branch=branch,
             state=state,
             ctx=ctx,
@@ -353,6 +358,8 @@ class Developer(SdlcExecutor, HitlMixin):
             return
 
         state.revision_count = 0
+        state.bug_fix_count = 0
+        state.artifact = None
         if decision.label == HitlLabel.GUIDANCE and decision.guidance:
             state.human_guidance = decision.guidance
             log.info(f"Developer: retrying with human guidance: {decision.guidance!r}")

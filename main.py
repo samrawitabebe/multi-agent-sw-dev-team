@@ -4,7 +4,7 @@ from agent_framework import Case, Default, Executor, FileCheckpointStorage, Work
 
 from agents import Developer, DevOps, End, HumanGate, ProductOwner, QAEngineer, Reviewer, SandboxPlanner
 from agents.orchestration import BacklogManager
-from config import CHECKPOINT_DIR, CODER_MODEL, SDLC_MODE, openai_client
+from config import CHECKPOINT_DIR, CODER_MODEL, SDLC_MODE, openai_client, repo
 from hitl import terminal_hitl_prompt
 from memory import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlRequest, QAFeedback, ReviewerFeedback
@@ -67,8 +67,6 @@ def build_sdlc_workflow(
     builder.add_switch_case_edge_group(
         qa,
         [
-            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
-            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
             Case(condition=lambda res: isinstance(res, QAFeedback) and res.is_approved, target=devops),
             Default(target=developer),
         ],
@@ -78,9 +76,7 @@ def build_sdlc_workflow(
         devops,
         [
             Case(condition=lambda res: isinstance(res, str), target=product_owner),
-            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
-            Case(condition=lambda res: isinstance(res, DeploymentStatus), target=manager),
-            Default(target=developer),
+            Default(target=manager),
         ],
     )
 
@@ -98,11 +94,6 @@ def build_sdlc_workflow(
             Case(
                 condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Reviewer",
                 target=reviewer,
-            ),
-            Case(condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "QA", target=qa),
-            Case(
-                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "DevOps",
-                target=devops,
             ),
             Default(target=end),
         ],
@@ -148,7 +139,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     qa = QAEngineer(client=client, planner=planner)
     devops = DevOps(memory=memory, client=client, repo_name=repo_name)
     human_gate = HumanGate()
-    end = End()
+    end = End(project_name=project_name, repo=repo)
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     checkpoint_storage = FileCheckpointStorage(str(CHECKPOINT_DIR))

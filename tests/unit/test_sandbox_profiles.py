@@ -84,6 +84,84 @@ def test_python_plan_no_server_no_tests():
 
 
 # ---------------------------------------------------------------------------
+# Python install — auto-detected test extras
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_python_install_adds_pytest_asyncio_when_marker_present():
+    tree = {
+        "requirements.txt": "fastapi",
+        "tests/test_x.py": "import pytest\n@pytest.mark.asyncio\nasync def test_x(): pass",
+    }
+    plan = plan_from_profile(tree, _PYTHON)
+    assert "pip install pytest-asyncio" in plan.install_cmd
+
+
+@pytest.mark.unit
+def test_python_install_adds_pytest_asyncio_when_module_imported():
+    tree = {
+        "requirements.txt": "fastapi",
+        "tests/test_x.py": "import pytest_asyncio\n",
+    }
+    plan = plan_from_profile(tree, _PYTHON)
+    assert "pip install pytest-asyncio" in plan.install_cmd
+
+
+@pytest.mark.unit
+def test_python_install_adds_httpx_for_async_client():
+    tree = {
+        "requirements.txt": "fastapi",
+        "tests/test_x.py": "from httpx import AsyncClient\n",
+    }
+    plan = plan_from_profile(tree, _PYTHON)
+    assert "httpx" in plan.install_cmd
+
+
+@pytest.mark.unit
+def test_python_install_adds_httpx_for_fastapi_testclient():
+    tree = {
+        "requirements.txt": "fastapi",
+        "tests/test_x.py": "from fastapi.testclient import TestClient\n",
+    }
+    plan = plan_from_profile(tree, _PYTHON)
+    assert "httpx" in plan.install_cmd
+
+
+@pytest.mark.unit
+def test_python_install_extras_dedup():
+    tree = {
+        "requirements.txt": "fastapi",
+        "tests/test_x.py": (
+            "import pytest\nimport httpx\nfrom httpx import AsyncClient\n"
+            "@pytest.mark.asyncio\nasync def test_x(): pass\n"
+        ),
+    }
+    plan = plan_from_profile(tree, _PYTHON)
+    # httpx should appear at most once in the install command
+    assert plan.install_cmd.count("httpx") == 1
+
+
+@pytest.mark.unit
+def test_python_install_no_extras_for_plain_tests():
+    tree = {"requirements.txt": "fastapi", "tests/test_x.py": "def test_x(): assert 1 == 1"}
+    plan = plan_from_profile(tree, _PYTHON)
+    assert "pytest-asyncio" not in plan.install_cmd
+    assert "httpx" not in plan.install_cmd
+
+
+@pytest.mark.unit
+def test_python_install_extras_inspect_only_test_files():
+    tree = {
+        "requirements.txt": "fastapi",
+        "src/main.py": "@pytest.mark.asyncio\nasync def handler(): pass",
+        "tests/test_x.py": "def test_x(): pass",
+    }
+    plan = plan_from_profile(tree, _PYTHON)
+    assert "pytest-asyncio" not in plan.install_cmd
+
+
+# ---------------------------------------------------------------------------
 # plan_from_profile — Node
 # ---------------------------------------------------------------------------
 

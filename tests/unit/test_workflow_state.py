@@ -29,10 +29,10 @@ def test_get_state_deserializes_existing_state():
 
 
 def test_get_state_preserves_revision_count():
-    existing = WorkflowState(revision_count=5, max_revisions=10)
+    existing = WorkflowState(revision_count=5, max_bug_fixes=10)
     state = get_workflow_state(_ctx(raw_state=existing.model_dump()))
     assert state.revision_count == 5
-    assert state.max_revisions == 10
+    assert state.max_bug_fixes == 10
 
 
 @pytest.mark.unit

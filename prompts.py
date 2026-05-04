@@ -88,7 +88,7 @@ Acceptance Criteria:
 """.strip(),
     "developer-git-steps": """
 Repository: {{owner}}/{{repo_name}}
-BRANCH:     story-{{issue_number}}-{{slug}}
+BRANCH:     {{branch}}
 Base:       main
 
 Tool errors come back as opaque "Function failed" — follow the recovery rules
@@ -113,8 +113,8 @@ in your system instructions, do NOT branch on error text.
    state="open") and reuse the first result's `html_url`. Do NOT retry
    `create_pull_request`.
 
-Then return the JSON CodeIncrement with `branch="story-{{issue_number}}-{{slug}}"`
-and `pr_url` set to the URL string from STEP 3.
+Then return the JSON CodeIncrement with `branch="{{branch}}"` and `pr_url`
+set to the URL string from STEP 3.
 """.strip(),
     "developer-revise-story": """
 Task: Revise the implementation based on reviewer feedback.
@@ -143,22 +143,22 @@ Do not omit files that were already correct — include them in 'modified' if ch
 or re-include them in 'added' if new.
 """.strip(),
     "developer-fix-bug": """
-Task: Fix a bug discovered by QA AFTER this story was approved by the reviewer.
+Task: Fix a bug discovered by QA AFTER this story was merged into main.
 
-The original PR for this story has already been approved (and, in integrated
-mode, merged). You must open a NEW pull request from a NEW bug-fix branch —
-do NOT amend the original story PR. The git steps below give the new branch
-name to use.
+The story has already been merged. You must open a NEW pull request from a
+NEW bug-fix branch (in integrated mode) — do NOT amend the original story
+PR. The git steps below give the new branch name to use.
 
 Story: {{title}}
 Description: {{description}}
 Acceptance Criteria:
 {{acceptance_criteria}}
 
-QA feedback (sandbox execution failed):
+Latest QA feedback:
 {{feedback}}
-{{guidance_section}}
-Previously approved code:
+{{execution_output_section}}{{qa_history_section}}{{guidance_section}}
+Previously merged code (this is now the state of main — your patch will be
+applied on top of it):
 {{previous_code}}
 {{codebase_section}}
 {{git_steps_section}}
@@ -295,6 +295,10 @@ are used, tests exist, and no debug code or hardcoded secrets are present.
 
 Reject and explain specifically if any criterion is missing, the wrong framework is used,
 tests are absent, or the code would break existing functionality.
+
+The feedback field is read by another agent that will produce a single revised patch. Keep
+it tight: one paragraph, under 200 words, listing the most important issues only. Do not
+write multi-section essays — long feedback is harder to act on, not easier.
 
 Return ONLY a JSON ReviewResult: {"is_approved": bool, "feedback": string}
 """.strip(),
@@ -440,8 +444,9 @@ Approved images:
   golang:1.22-alpine, rust:1.77-slim
 """.strip(),
     "qa-engineer-review-prompt": """
-Your job is to decide whether this story is ready to deploy.
-You have the code AND the real execution results — use both.
+The sandbox executed the merged code and reported a failure. Decide whether
+the failure blocks any acceptance criterion, or whether it is purely a
+test-infrastructure problem in code that otherwise satisfies the criteria.
 
 Story: {{title}}
 Description: {{description}}
@@ -457,18 +462,25 @@ Exit code: {{exit_code}}
 
 {{execution_output}}
 
-Approve if:
-- All acceptance criteria are met based on the code and execution output
-- Tests pass (or no test suite was detected and the code is clearly correct)
-- Smoke tests return 2xx status codes (or no server was detected)
+Approve ONLY if BOTH of these hold:
+- The failure is in test code or test infrastructure (e.g. a malformed
+  test file, an assertion of behaviour outside the acceptance criteria,
+  a missing test helper unrelated to the criteria), AND
+- The code clearly satisfies every acceptance criterion when run normally.
 
-Reject if:
-- Tests failed with real errors (not just missing test files)
-- Smoke tests returned 4xx/5xx for endpoints required by the criteria
-- The code clearly does not implement a required criterion
+Reject in all other cases. In particular, reject if:
+- A required runtime dependency is missing or fails to import.
+- Any HTTP/network/process-level component that an acceptance criterion
+  depends on does not work.
+- An acceptance criterion is not implemented in the code.
+- You are uncertain whether the failure is in test code or in the code
+  under test — uncertainty is a reject.
 
-Do NOT reject for style issues, missing docstrings, or incomplete test
-coverage beyond what the acceptance criteria require.
+The acceptance criteria are the only contract. Do NOT reject based on
+non-functional concerns — naming, style, choice of library, layout,
+documentation, or test patterns are not your concern. But do NOT explain
+away a real runtime failure as "incidental"; if the runtime breaks, the
+criteria are not met.
 """.strip(),
     "reviewer-review-prompt": """
 Requirements:
@@ -479,10 +491,7 @@ Acceptance Criteria:
 
 Patch under review:
 {{code}}
-
-Existing committed codebase (for context — judge integration of the patch
-against this; do not re-review unchanged files):
-{{codebase}}
+{{codebase_section}}
 """.strip(),
     "reviewer-review-pr-prompt": """
 Review pull request #{{pr_number}} on {{owner}}/{{repo_name}}. Decide whether

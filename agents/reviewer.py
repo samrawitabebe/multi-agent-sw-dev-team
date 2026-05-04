@@ -1,4 +1,4 @@
-from agent_framework import AgentSession, ChatOptions, WorkflowContext, handler
+from agent_framework import AgentSession, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 from pydantic import ValidationError
 
@@ -47,6 +47,14 @@ class Reviewer(SdlcExecutor, HitlMixin):
         return [github_mcp_tool("reviewer")]
 
     async def _run_local(self, story: UserStory, artifact: CodeIncrement | None) -> ReviewerFeedback | None:
+        main_tree = repo.read_main_tree()
+        codebase_section = (
+            "\nExisting committed codebase (for context — judge integration of the "
+            "patch against this; do not re-review unchanged files):\n"
+            f"{format_codebase(main_tree)}\n"
+            if main_tree
+            else ""
+        )
         prompt = get_prompt(
             "reviewer-review-prompt",
             variables={
@@ -54,12 +62,19 @@ class Reviewer(SdlcExecutor, HitlMixin):
                 "description": story.description,
                 "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
                 "code": build_patch_context(artifact) if artifact else "(no code changes)",
-                "codebase": format_codebase(repo.read_main_tree()),
+                "codebase_section": codebase_section,
             },
         )
-        options: ChatOptions[ReviewerFeedback] = {"response_format": ReviewerFeedback, "temperature": 0.1}
-        response = await self.agent.run(prompt, options=options)
-        return self._parse(response.value, ReviewerFeedback)
+        response = await self.agent.run(prompt, options={"temperature": 0.1})
+        text = last_assistant_text(response)
+        if not text:
+            log.error("Reviewer: LLM returned no assistant text.")
+            return None
+        try:
+            return ReviewerFeedback.model_validate_json(strip_fence(text))
+        except ValidationError as e:
+            log.error(f"Reviewer: could not parse ReviewerFeedback: {e}")
+            return None
 
     async def _run_integrated(self, story: UserStory, artifact: CodeIncrement) -> ReviewerFeedback | None:
         """Multi-turn call with GitHub MCP tools. AgentSession preserves tool
@@ -148,7 +163,19 @@ class Reviewer(SdlcExecutor, HitlMixin):
             )
             return
 
+        if result.is_approved and not self._repo_name:
+            self._merge_locally(state)
+            set_workflow_state(ctx, state)
+
         await ctx.send_message(result)
+
+    def _merge_locally(self, state) -> None:
+        if not state.artifact:
+            log.warning("Reviewer: approved but no artifact in state — skipping local merge.")
+            return
+        story_title = state.current_story.title if state.current_story else ""
+        slug = repo.commit(state.artifact.patch, story_title)
+        log.info(f"Reviewer: merged to local main as '{slug}'.")
 
     @handler
     async def handle_hitl_decision(
@@ -157,15 +184,18 @@ class Reviewer(SdlcExecutor, HitlMixin):
         state = get_workflow_state(ctx)
         story_title = state.current_story.title if state.current_story else "(unknown)"
 
-        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="Reviewer"):
-            return
-
         original_feedback = state.pending_reviewer_feedback
         state.pending_reviewer_feedback = None
         set_workflow_state(ctx, state)
 
+        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="Reviewer"):
+            return
+
         if decision.label == HitlLabel.OVERRIDE:
             log.info("Reviewer: human overrode rejection — forwarding to QA.")
+            if not self._repo_name:
+                self._merge_locally(state)
+                set_workflow_state(ctx, state)
             await ctx.send_message(
                 ReviewerFeedback(is_approved=True, feedback="Human override — approved despite reviewer rejection.")
             )

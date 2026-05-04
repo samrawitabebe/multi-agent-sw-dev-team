@@ -27,6 +27,11 @@ from models import (
 from utils.state import get_workflow_state, set_workflow_state
 
 
+class _DummyRepo:
+    def read_main_tree(self) -> dict[str, str]:
+        return {}
+
+
 class StubDevOps(Executor):
     def __init__(self) -> None:
         super().__init__(id="DevOps")
@@ -98,28 +103,6 @@ class StubDeveloper(Executor):
         state = get_workflow_state(ctx)
         state.revision_count += 1
         set_workflow_state(ctx, state)
-
-        if state.revision_count >= state.max_revisions:
-            if not state.current_story:
-                raise ValueError("StubDeveloper: no current story at max revisions.")
-            await ctx.send_message(
-                HitlRequest(
-                    return_to="Developer",
-                    agent="Developer",
-                    reason=f"Max revisions ({state.max_revisions}) reached.",
-                    context={
-                        "Story": state.current_story.title,
-                        "Last feedback": feedback.feedback,
-                        "Revisions so far": str(state.revision_count),
-                    },
-                    options=[
-                        HitlOption(label="Retry", description="Give the developer one more attempt"),
-                        HitlOption(label="Skip", description="Skip this story"),
-                        HitlOption(label="Abort", description="Stop the workflow"),
-                    ],
-                )
-            )
-            return
 
         self.calls.append(("review", "reviewer"))
         await ctx.send_message(self._emit_increment("story-1-stub", len(self.calls)))
@@ -247,7 +230,7 @@ async def test_e2e_approve_and_deploy_run() -> None:
     reviewer = StubReviewer(reject_first=0)
     qa = StubQA()
     human_gate = HumanGate()
-    end = End()
+    end = End(project_name="test", repo=_DummyRepo())
 
     workflow = build_sdlc_workflow(
         devops=devops,
@@ -282,7 +265,7 @@ async def test_e2e_reviewer_rejection_cycle() -> None:
     reviewer = StubReviewer(reject_first=1)
     qa = StubQA()
     human_gate = HumanGate()
-    end = End()
+    end = End(project_name="test", repo=_DummyRepo())
 
     workflow = build_sdlc_workflow(
         devops=devops,
@@ -315,7 +298,7 @@ async def test_e2e_qa_rejection_cycle() -> None:
     reviewer = StubReviewer(reject_first=0)
     qa = StubQA(reject_first=1)
     human_gate = HumanGate()
-    end = End()
+    end = End(project_name="test", repo=_DummyRepo())
 
     workflow = build_sdlc_workflow(
         devops=devops,
@@ -338,50 +321,6 @@ async def test_e2e_qa_rejection_cycle() -> None:
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_e2e_max_revisions_triggers_hitl() -> None:
-    """Reviewer rejects max_revisions (3) times — Developer emits HitlRequest
-    on the third rejection and the workflow pauses at HumanGate."""
-    devops = StubDevOps()
-    po = StubProductOwner(_one_story_backlog())
-    manager = BacklogManager()
-    developer = StubDeveloper()
-    reviewer = StubReviewer(reject_first=3)
-    qa = StubQA()
-    human_gate = HumanGate()
-    end = End()
-
-    workflow = build_sdlc_workflow(
-        devops=devops,
-        product_owner=po,
-        manager=manager,
-        developer=developer,
-        reviewer=reviewer,
-        qa=qa,
-        human_gate=human_gate,
-        end=end,
-    )
-
-    hitl_request: HitlRequest | None = None
-    async for event in workflow.run("kickoff goal", stream=True):
-        if event.type == "request_info":
-            hitl_request = event.data
-            break
-
-    assert hitl_request is not None, "Workflow should have paused at HumanGate after max revisions."
-    assert isinstance(hitl_request, HitlRequest)
-    assert hitl_request.return_to == "Developer"
-    assert hitl_request.agent == "Developer"
-    # story call + 2 completed revisions; 3rd revision hit max and returned early
-    assert developer.calls == [("story", ""), ("review", "reviewer"), ("review", "reviewer")], (
-        f"Got {developer.calls!r}"
-    )
-    assert reviewer.calls == 3
-    assert qa.calls == 0
-    assert devops.deploys == 0
-
-
-@pytest.mark.integration
-@pytest.mark.asyncio
 async def test_e2e_max_bug_fixes_triggers_hitl() -> None:
     """QA rejects max_bug_fixes (3) times in a row — Developer emits a
     HitlRequest on the third QA rejection and the workflow pauses at
@@ -394,7 +333,7 @@ async def test_e2e_max_bug_fixes_triggers_hitl() -> None:
     reviewer = StubReviewer(reject_first=0)
     qa = StubQA(reject_first=3)
     human_gate = HumanGate()
-    end = End()
+    end = End(project_name="test", repo=_DummyRepo())
 
     workflow = build_sdlc_workflow(
         devops=devops,

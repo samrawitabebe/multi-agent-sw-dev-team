@@ -69,6 +69,14 @@ class DeploymentStatus(BaseModel):
     details: str
 
 
+class DeploymentRecord(BaseModel):
+    story_title: str
+    story_description: str
+    acceptance_criteria: list[str] = Field(default_factory=list)
+    status: str
+    details: str
+
+
 class HitlOption(BaseModel):
     label: str
     description: str
@@ -100,7 +108,6 @@ class WorkflowState(BaseModel):
     artifact: CodeIncrement | None = None
     execution_result: ExecutionResult | None = None
     revision_count: int = 0
-    max_revisions: int = 3
     consecutive_rejection_threshold: int = 2
     bug_fix_count: int = 0
     max_bug_fixes: int = 3
@@ -108,3 +115,5 @@ class WorkflowState(BaseModel):
     hitl_decisions: list[HitlDecision] = Field(default_factory=list)
     pr_url: str | None = None
     pending_reviewer_feedback: str | None = None
+    qa_feedback_history: list[str] = Field(default_factory=list)
+    deployment_log: list[DeploymentRecord] = Field(default_factory=list)

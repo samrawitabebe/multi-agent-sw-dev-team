@@ -1,6 +1,10 @@
+from pathlib import Path
+
 from agent_framework import Executor, WorkflowContext, handler
 
-from models import Backlog, DeploymentStatus, HitlDecision, UserStory
+from models import Backlog, DeploymentRecord, DeploymentStatus, HitlDecision, UserStory
+from sandbox.profiles import detect_profile, plan_from_profile
+from utils.deployment_report import render_report
 from utils.logging import log
 from utils.state import get_workflow_state, set_workflow_state
 
@@ -19,14 +23,25 @@ class BacklogManager(Executor):
 
         if isinstance(incoming, Backlog):
             log.info(f"Backlog received: {len(incoming.stories)} stories.")
-            state.pending_stories = incoming.stories
+            state.pending_stories = list(incoming.stories)
 
         if isinstance(incoming, DeploymentStatus):
+            if state.current_story:
+                state.deployment_log.append(
+                    DeploymentRecord(
+                        story_title=state.current_story.title,
+                        story_description=state.current_story.description,
+                        acceptance_criteria=list(state.current_story.acceptance_criteria),
+                        status=incoming.status,
+                        details=incoming.details,
+                    )
+                )
             if incoming.status == "SKIPPED":
                 log.warning(f"Story skipped: {incoming.details}")
             elif incoming.status == "FAILED":
                 log.error(f"Deployment failed: {incoming.details}")
             elif incoming.status == "ABORTED":
+                set_workflow_state(ctx, state)
                 await ctx.send_message(incoming)
                 return
             state.revision_count = 0
@@ -34,9 +49,12 @@ class BacklogManager(Executor):
             state.artifact = None
             state.current_story = None
             state.human_guidance = None
+            state.pending_reviewer_feedback = None
+            state.qa_feedback_history = []
 
         if not state.pending_stories:
             log.info("No more stories in backlog.")
+            set_workflow_state(ctx, state)
             await ctx.send_message(
                 DeploymentStatus(
                     environment="local",
@@ -57,12 +75,59 @@ class BacklogManager(Executor):
 
 
 class End(Executor):
-    def __init__(self, id: str | None = None):
+    def __init__(
+        self,
+        project_name: str,
+        repo,
+        deploy_dir: Path = Path("./deploy"),
+        id: str | None = None,
+    ):
         super().__init__(id=id or "end")
+        self._project_name = project_name
+        self._repo = repo
+        self._deploy_dir = deploy_dir
 
     @handler
     async def finalize(self, data: DeploymentStatus | HitlDecision, ctx: WorkflowContext) -> None:
+        state = get_workflow_state(ctx)
         if isinstance(data, DeploymentStatus) and data.status == "ABORTED":
             log.warning(f"Workflow ended: ABORTED — {data.details}")
+        else:
+            log.info("Project completed successfully!")
+        self._write_report(state)
+
+    def _write_report(self, state) -> None:
+        if not state.deployment_log:
             return
-        log.info("Project completed successfully!")
+        slug = _slug(self._project_name)
+        tar_path = self._deploy_dir / f"{slug}.tar"
+        tag = f"app-{slug}:deploy"
+
+        tree = self._repo.read_main_tree()
+        if tree:
+            profile = detect_profile(tree)
+            plan = plan_from_profile(tree, profile)
+            port = plan.port
+            test_cmd = plan.test_cmd
+        else:
+            port = 8000
+            test_cmd = ""
+
+        report = render_report(
+            project_name=self._project_name,
+            log=state.deployment_log,
+            image_tag=tag,
+            tar_path=tar_path,
+            port=port,
+            test_cmd=test_cmd,
+        )
+        self._deploy_dir.mkdir(parents=True, exist_ok=True)
+        out_path = self._deploy_dir / f"{slug}-REPORT.md"
+        out_path.write_text(report, encoding="utf-8")
+        log.info(f"End: deployment report written to {out_path}.")
+
+
+def _slug(name: str) -> str:
+    import re
+
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "app"

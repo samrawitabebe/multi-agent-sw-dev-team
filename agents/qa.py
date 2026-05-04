@@ -5,13 +5,8 @@ from agents.base import SdlcExecutor
 from agents.sandbox_planner import SandboxPlanner
 from config import GITHUB_OWNER, GITHUB_TOKEN, repo
 from github_repository import clone_repo
-from hitl.labels import HitlLabel, HitlMixin
 from models import (
-    DeploymentStatus,
     ExecutionResult,
-    HitlDecision,
-    HitlOption,
-    HitlRequest,
     QAFeedback,
     ReviewerFeedback,
     WorkflowState,
@@ -23,7 +18,7 @@ from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
 
 
-class QAEngineer(SdlcExecutor, HitlMixin):
+class QAEngineer(SdlcExecutor):
     def __init__(
         self,
         client: OpenAIChatCompletionClient,
@@ -40,16 +35,6 @@ class QAEngineer(SdlcExecutor, HitlMixin):
 
     def _instructions(self) -> str:
         return get_prompt("qa-engineer-agent-instructions")
-
-    @staticmethod
-    def _build_snapshot(state: WorkflowState) -> dict[str, str]:
-        snapshot = dict(repo.read_main_tree())
-        patch = state.artifact.patch
-        snapshot.update(patch.added)
-        snapshot.update(patch.modified)
-        for f in patch.deleted:
-            snapshot.pop(f, None)
-        return snapshot
 
     async def _fetch_main_tree(self) -> dict[str, str]:
         assert self._repo_name is not None and GITHUB_TOKEN, "QA: integrated mode requires repo_name and GITHUB_TOKEN"
@@ -89,9 +74,7 @@ class QAEngineer(SdlcExecutor, HitlMixin):
         log.info(f"QA verdict: approved={result.is_approved} — {result.feedback[:100]}")
         return result
 
-    async def _acquire_snapshot(
-        self, state: WorkflowState, ctx: WorkflowContext[QAFeedback | ReviewerFeedback | HitlRequest]
-    ) -> dict[str, str] | None:
+    async def _acquire_snapshot(self, ctx: WorkflowContext[QAFeedback]) -> dict[str, str] | None:
         if self._repo_name:
             log.info(f"QA: cloning merged main from {GITHUB_OWNER}/{self._repo_name}...")
             try:
@@ -101,30 +84,26 @@ class QAEngineer(SdlcExecutor, HitlMixin):
                 await ctx.send_message(QAFeedback(is_approved=False, feedback=str(e)))
                 return None
 
-        if not state.artifact:
-            log.error("QA: no artifact in state.")
-            await ctx.send_message(QAFeedback(is_approved=False, feedback="QA: missing artifact in state."))
+        tree = repo.read_main_tree()
+        if not tree:
+            log.error("QA: local main is empty — reviewer should have merged before QA.")
+            await ctx.send_message(QAFeedback(is_approved=False, feedback="QA: local main is empty."))
             return None
-        return self._build_snapshot(state)
+        return tree
 
     @handler
     async def verify_tests(
         self,
         review: ReviewerFeedback,
-        ctx: WorkflowContext[QAFeedback | ReviewerFeedback | HitlRequest],
+        ctx: WorkflowContext[QAFeedback],
     ) -> None:
-        if not review.is_approved:
-            log.info("QA: reviewer rejected — forwarding without sandboxing.")
-            await ctx.send_message(review)
-            return
-
         state = get_workflow_state(ctx)
         if not state.current_story:
             log.error("QA: no current story in state.")
             await ctx.send_message(QAFeedback(is_approved=False, feedback="QA: missing story in state."))
             return
 
-        snapshot = await self._acquire_snapshot(state, ctx)
+        snapshot = await self._acquire_snapshot(ctx)
         if snapshot is None:
             return
 
@@ -143,57 +122,25 @@ class QAEngineer(SdlcExecutor, HitlMixin):
         state.execution_result = execution
         set_workflow_state(ctx, state)
 
-        server_failed_to_start = "SERVER_START_FAILED" in execution.smoke_output
+        if execution.success:
+            log.info("QA: sandbox succeeded — auto-approving.")
+            await ctx.send_message(QAFeedback(is_approved=True, feedback="Sandbox tests and smoke checks passed."))
+            return
 
-        if execution.exit_code == 0 and server_failed_to_start:
-            log.warning("QA: tests pass but server failed to boot — escalating to human.")
-            await ctx.send_message(
-                HitlRequest(
-                    return_to="QA",
-                    agent="QA",
-                    reason="Tests passed but the server failed to boot — likely a runtime/import error not caught by tests.",
-                    context={
-                        "Story": state.current_story.title,
-                        "Smoke output": execution.smoke_output[:500],
-                    },
-                    options=[
-                        HitlOption(label=HitlLabel.RETRY, description="Send back to Developer to fix the boot failure"),
-                        HitlOption(label=HitlLabel.APPROVE, description="Override — approve despite boot failure"),
-                        HitlOption(label=HitlLabel.REJECT, description="Reject and send back to Developer"),
-                        HitlOption(label=HitlLabel.ABORT, description="Stop the workflow"),
-                    ],
-                )
+        if "SERVER_START_FAILED" in execution.smoke_output:
+            log.warning("QA: server failed to start — rejecting without LLM verdict.")
+            feedback = (
+                "The server failed to start in the sandbox. No HTTP-based acceptance "
+                "criterion can be met until the runtime boots. Smoke output:\n"
+                f"{execution.smoke_output[-500:]}"
             )
+            state.qa_feedback_history.append(feedback)
+            set_workflow_state(ctx, state)
+            await ctx.send_message(QAFeedback(is_approved=False, feedback=feedback))
             return
 
-        await ctx.send_message(await self._run_verdict(state, execution))
-
-    @handler
-    async def handle_hitl_decision(
-        self, decision: HitlDecision, ctx: WorkflowContext[QAFeedback | DeploymentStatus]
-    ) -> None:
-        state = get_workflow_state(ctx)
-        story_title = state.current_story.title if state.current_story else "(unknown)"
-
-        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="QA"):
-            return
-
-        if decision.label == HitlLabel.APPROVE:
-            log.info("QA: human overrode smoke failures — approving.")
-            await ctx.send_message(
-                QAFeedback(is_approved=True, feedback="Human override: approved despite smoke failures.")
-            )
-            return
-
-        execution = state.execution_result
-        smoke_tail = execution.smoke_output[-500:] if execution else "(no execution output)"
-
-        if decision.label == HitlLabel.REJECT:
-            await ctx.send_message(
-                QAFeedback(is_approved=False, feedback=f"Rejected at QA gate by human.\nSmoke: {smoke_tail}")
-            )
-            return
-
-        await ctx.send_message(
-            QAFeedback(is_approved=False, feedback=f"QA retry: fix failing smoke endpoints.\n{smoke_tail}")
-        )
+        verdict = await self._run_verdict(state, execution)
+        if not verdict.is_approved:
+            state.qa_feedback_history.append(verdict.feedback)
+            set_workflow_state(ctx, state)
+        await ctx.send_message(verdict)

@@ -48,17 +48,36 @@ class RuntimeProfile:
 # ---------------------------------------------------------------------------
 
 
+def _py_test_files(tree: dict) -> dict[str, str]:
+    return {f: c for f, c in tree.items() if f.startswith("test") or "/test" in f or f.endswith("_test.py")}
+
+
+def _py_test_extras(tree: dict) -> list[str]:
+    blob = "\n".join(_py_test_files(tree).values())
+    extras: list[str] = []
+    if "@pytest.mark.asyncio" in blob or "pytest_asyncio" in blob:
+        extras.append("pytest-asyncio")
+    if "httpx.AsyncClient" in blob or "from httpx" in blob or "import httpx" in blob:
+        extras.append("httpx")
+    if "TestClient" in blob and "fastapi" in blob.lower():
+        extras.append("httpx")
+    return list(dict.fromkeys(extras))
+
+
 def _py_install(tree: dict) -> str:
+    cmds: list[str] = []
     if "requirements.txt" in tree:
-        return "pip install -r requirements.txt -q"
+        cmds.append("pip install -r requirements.txt -q")
     if "pyproject.toml" in tree:
-        return "pip install -e . -q"
-    return ""
+        cmds.append("pip install -e . -q")
+    extras = _py_test_extras(tree)
+    if extras:
+        cmds.append(f"pip install {' '.join(extras)} -q")
+    return " && ".join(cmds)
 
 
 def _py_test(tree: dict) -> str:
-    has = any(f.startswith("test") or "/test" in f or f.endswith("_test.py") for f in tree)
-    if not has:
+    if not _py_test_files(tree):
         return ""
     return "PYTHONPATH=/app pytest -v --tb=short --no-header"
 

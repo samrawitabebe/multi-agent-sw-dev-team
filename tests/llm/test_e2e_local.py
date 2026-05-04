@@ -38,13 +38,11 @@ from sandbox.executor import _docker_available
 _PREFERRED_LABELS_BY_AGENT: dict[str, list[str]] = {
     "ProductOwner": ["Proceed"],  # accept whatever backlog the PO produced
     "Developer": ["Skip"],  # if the developer maxed out attempts, drop the story
-    # OVERRIDE rather than TRUST_REVIEWER: in unattended runs the right
-    # default is to let the (possibly imperfect) code through to QA, where
-    # the sandbox is the actual arbiter of correctness. TRUST_REVIEWER
-    # deterministically wastes one revision attempt on a non-actionable
-    # round-trip and then triggers max-revisions skip, useful in
-    # production but a dead end for an automated smoke test.
-    "Reviewer": ["Override"],
+    # Skip rather than Override: persistent reviewer rejection means the
+    # developer is not converging on this story. Skipping is the honest
+    # signal — the alternative (Override) routinely shoves rejected code
+    # past the quality gate and into QA, which then has to undo it.
+    "Reviewer": ["Skip"],
     "QA": ["Reject"],  # be strict on smoke ambiguity
     "DevOps": ["Deploy"],  # auto-merge approved stories
 }
@@ -206,7 +204,7 @@ def _build_local_workflow(project_name: str):
     qa = QAEngineer(client=client, planner=planner)  # no repo_name → local mode
     devops = DevOps(memory=memory, client=client)  # no repo_name → local mode
     human_gate = HumanGate()
-    end = End()
+    end = End(project_name=project_name, repo=repo)
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     checkpoint_storage = FileCheckpointStorage(str(CHECKPOINT_DIR))
