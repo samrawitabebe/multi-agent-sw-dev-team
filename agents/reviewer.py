@@ -16,7 +16,7 @@ from models import (
     UserStory,
 )
 from utils.formatters import build_patch_context, format_acceptance_criteria, format_codebase
-from utils.llm_output import last_assistant_text, strip_fence
+from utils.llm_output import last_assistant_json
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
@@ -66,12 +66,12 @@ class Reviewer(SdlcExecutor, HitlMixin):
             },
         )
         response = await self.agent.run(prompt, options={"temperature": 0.1})
-        text = last_assistant_text(response)
+        text = last_assistant_json(response)
         if not text:
-            log.error("Reviewer: LLM returned no assistant text.")
+            log.error("Reviewer: LLM produced no JSON ReviewerFeedback.")
             return None
         try:
-            return ReviewerFeedback.model_validate_json(strip_fence(text))
+            return ReviewerFeedback.model_validate_json(text)
         except ValidationError as e:
             log.error(f"Reviewer: could not parse ReviewerFeedback: {e}")
             return None
@@ -97,11 +97,12 @@ class Reviewer(SdlcExecutor, HitlMixin):
         async with self.agent:
             response = await self.agent.run(prompt, session=AgentSession())
 
-        text = last_assistant_text(response)
+        text = last_assistant_json(response)
         if not text:
+            log.error("Reviewer: LLM produced no JSON ReviewerFeedback in any assistant message.")
             return None
         try:
-            return ReviewerFeedback.model_validate_json(strip_fence(text))
+            return ReviewerFeedback.model_validate_json(text)
         except ValidationError as e:
             log.error(f"Reviewer: could not parse ReviewerFeedback: {e}")
             return None

@@ -22,7 +22,7 @@ from models import (
     WorkflowState,
 )
 from utils.formatters import build_patch_context, format_acceptance_criteria, format_codebase
-from utils.llm_output import last_assistant_text, strip_fence
+from utils.llm_output import last_assistant_json
 from utils.logging import log
 from utils.patches import merge_patches
 from utils.prompts import get_prompt
@@ -84,9 +84,19 @@ class Developer(SdlcExecutor, HitlMixin):
             return ""
         return f"\nRaw sandbox output (the actual signal QA reacted to — read this before assuming what failed):\n{execution.output}\n"
 
-    def _git_steps_section(self, branch: str) -> str:
+    def _git_steps_section(self, branch: str, *, previous_pr_url: str | None = None) -> str:
         if not self._repo_name:
             return ""
+        if previous_pr_url:
+            return get_prompt(
+                "developer-git-steps-revision",
+                variables={
+                    "owner": GITHUB_OWNER,
+                    "repo_name": self._repo_name,
+                    "branch": branch,
+                    "previous_pr_url": previous_pr_url,
+                },
+            )
         return get_prompt(
             "developer-git-steps",
             variables={"owner": GITHUB_OWNER, "repo_name": self._repo_name, "branch": branch},
@@ -148,7 +158,7 @@ class Developer(SdlcExecutor, HitlMixin):
                 "guidance_section": self._guidance_section(state),
                 "previous_code": build_patch_context(artifact),
                 "codebase_section": self._codebase_section(),
-                "git_steps_section": self._git_steps_section(branch),
+                "git_steps_section": self._git_steps_section(branch, previous_pr_url=artifact.pr_url),
                 "fetch_comments_instruction": fetch_comments_instruction,
             },
         )
@@ -206,11 +216,14 @@ class Developer(SdlcExecutor, HitlMixin):
         async with self.agent:
             response = await self.agent.run(prompt, session=AgentSession())
 
-        text = last_assistant_text(response)
+        text = last_assistant_json(response)
         if not text:
-            raise ValueError("Developer: LLM returned no assistant text.")
+            raise ValueError(
+                "Developer: LLM produced no JSON CodeIncrement in any assistant message — "
+                "the turn likely ended before the model emitted structured output."
+            )
         try:
-            artifact = CodeIncrement.model_validate_json(strip_fence(text))
+            artifact = CodeIncrement.model_validate_json(text)
         except ValidationError as e:
             raise ValueError(f"Developer: invalid CodeIncrement: {e}") from e
 
@@ -282,7 +295,11 @@ class Developer(SdlcExecutor, HitlMixin):
 
         if not state.current_story:
             raise ValueError("Developer: revise_from_reviewer called with no current story in state.")
-        branch = self._resolve_story_branch(state.current_story)
+        # Revisions stay on the same branch as the artifact under review — for a
+        # bug-fix attempt, that's the bugfix branch, not the original story branch.
+        branch = (
+            state.artifact.branch if state.artifact and state.artifact.branch else None
+        ) or self._resolve_story_branch(state.current_story)
         await self._execute_and_emit(
             prompt=await self._build_revise_prompt(feedback, state, branch or ""),
             branch=branch,

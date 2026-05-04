@@ -86,32 +86,68 @@ Acceptance Criteria:
 {{codebase_section}}
 {{git_steps_section}}
 """.strip(),
+    "developer-git-steps-revision": """
+Repository: {{owner}}/{{repo_name}}
+BRANCH:     {{branch}}  ← already exists; the PR is already open
+PR URL:     {{previous_pr_url}}
+
+This is a REVISION on an existing PR. Do NOT call `create_branch` and do NOT
+call `create_pull_request` — both will fail because the branch and PR already
+exist. Only push your revised files to the existing branch; pushing updates
+the PR in place.
+
+EVERY GitHub tool call MUST include `owner="{{owner}}"` and `repo="{{repo_name}}"`.
+Omitting either of these arguments is the most common cause of opaque
+"Argument parsing failed" errors.
+
+1. `push_files`(owner="{{owner}}", repo="{{repo_name}}", branch="{{branch}}",
+   message=<commit message>, files=[{path, content}, ...])
+   in ONE call with every file you are adding or modifying. `push_files`
+   handles existing files automatically — no SHA, no preflight read.
+   Do NOT use `create_or_update_file` (it requires a SHA on update and
+   will fail on pre-existing branches).
+   You may call `get_file_contents`(owner="{{owner}}", repo="{{repo_name}}",
+   path=…, ref="{{branch}}") (max ONCE) ONLY if you need to inspect what the
+   previous attempt left on the branch.
+
+Then return the JSON CodeIncrement with `branch="{{branch}}"` and
+`pr_url="{{previous_pr_url}}"`. Do NOT generate a new pr_url — reuse the one
+above verbatim.
+""".strip(),
     "developer-git-steps": """
 Repository: {{owner}}/{{repo_name}}
 BRANCH:     {{branch}}
 Base:       main
 
-Tool errors come back as opaque "Function failed" — follow the recovery rules
-in your system instructions, do NOT branch on error text.
+Tool errors come back as opaque "Function failed" / "Argument parsing failed" —
+follow the recovery rules below mechanically; do NOT branch on error text.
 
-1. `create_branch`(branch=BRANCH, from_branch="main") — this is your FIRST
-   tool call. Do NOT call any other tool before it (no `get_file_contents`,
-   no listing, no search).
+EVERY GitHub tool call MUST include `owner="{{owner}}"` and `repo="{{repo_name}}"`.
+Omitting either of these arguments is the most common cause of "Argument
+parsing failed". The signatures below already spell them out — copy them
+literally.
+
+1. `create_branch`(owner="{{owner}}", repo="{{repo_name}}", branch="{{branch}}",
+   from_branch="main") — this is your FIRST tool call. Do NOT call any other
+   tool before it (no `get_file_contents`, no listing, no search).
    On failure, ASSUME the branch already exists and proceed with the SAME
    BRANCH name. Do NOT generate a suffix. Do NOT call `list_branches`.
 
-2. `push_files`(branch=BRANCH, message=<commit message>, files=[{path, content}, ...])
+2. `push_files`(owner="{{owner}}", repo="{{repo_name}}", branch="{{branch}}",
+   message=<commit message>, files=[{path, content}, ...])
    in ONE call with every file you are adding or modifying. `push_files`
    handles existing files automatically — no SHA, no preflight read.
    Do NOT use `create_or_update_file` (it requires a SHA on update and
    will fail on pre-existing branches).
-   You may call `get_file_contents` (max ONCE) ONLY if the branch
-   pre-existed and you need to inspect what a prior attempt left behind.
+   You may call `get_file_contents`(owner="{{owner}}", repo="{{repo_name}}",
+   path=…, ref="{{branch}}") (max ONCE) ONLY if the branch pre-existed and
+   you need to inspect what a prior attempt left behind.
 
-3. `create_pull_request`(head=BRANCH, base="main", title=…, body=…).
-   On failure, call `list_pull_requests`(head="{{owner}}:" + BRANCH,
-   state="open") and reuse the first result's `html_url`. Do NOT retry
-   `create_pull_request`.
+3. `create_pull_request`(owner="{{owner}}", repo="{{repo_name}}",
+   head="{{branch}}", base="main", title=…, body=…).
+   On failure, call `list_pull_requests`(owner="{{owner}}", repo="{{repo_name}}",
+   head="{{owner}}:{{branch}}", state="open") and reuse the first result's
+   `html_url`. Do NOT retry `create_pull_request`.
 
 Then return the JSON CodeIncrement with `branch="{{branch}}"` and `pr_url`
 set to the URL string from STEP 3.
