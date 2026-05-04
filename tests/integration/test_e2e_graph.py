@@ -209,12 +209,28 @@ def _one_story_backlog() -> Backlog:
 
 
 async def _run_to_completion(workflow) -> list:
-    completions = []
-    async for event in workflow.run("kickoff goal", stream=True):
-        if event.type == "executor_completed":
-            completions.append(event.executor_id)
-        elif event.type == "request_info":
-            raise AssertionError(f"Unexpected HITL pause: {event.data!r}")
+    completions: list = []
+    pending: dict = {}
+
+    async def _process(stream) -> None:
+        async for event in stream:
+            if event.type == "executor_completed":
+                completions.append(event.executor_id)
+            elif event.type == "request_info":
+                req = event.data
+                pending[event.request_id] = HitlDecision(
+                    return_to=req.return_to,
+                    agent=req.agent,
+                    reason=req.reason,
+                    choice=1,
+                    label=req.options[0].label,
+                )
+
+    await _process(workflow.run("kickoff goal", stream=True))
+    while pending:
+        responses = dict(pending)
+        pending.clear()
+        await _process(workflow.run(stream=True, responses=responses))
     return completions
 
 

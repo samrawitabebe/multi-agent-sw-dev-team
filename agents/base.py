@@ -13,8 +13,6 @@ T = TypeVar("T", bound=BaseModel)
 
 
 class SdlcAgent(ABC):
-    """Base class for all SDLC pipeline agents. Wires LLM, structured-response parsing, and optional project standards."""
-
     def __init__(
         self,
         client: OpenAIChatCompletionClient | None = None,
@@ -32,29 +30,17 @@ class SdlcAgent(ABC):
             return ""
         return load_project_standards(self.__class__.__name__)
 
-    # ------------------------------------------------------------------
-    # Template Method hooks
-    # ------------------------------------------------------------------
+    @abstractmethod
+    def _agent_name(self) -> str: ...
 
     @abstractmethod
-    def _agent_name(self) -> str:
-        """Human-readable name passed to Agent(name=...)."""
-
-    @abstractmethod
-    def _instructions(self) -> str:
-        """Compiled system-prompt string for this agent."""
+    def _instructions(self) -> str: ...
 
     def _tools(self) -> list | None:
-        """Optional MCP / function tools. Override to add tools."""
         return None
 
     def _extra_providers(self) -> list:
-        """Optional extra context providers (e.g. HistoryProvider for session continuity). Override to add."""
         return []
-
-    # ------------------------------------------------------------------
-    # Concrete helpers
-    # ------------------------------------------------------------------
 
     @property
     def agent(self) -> Agent:
@@ -90,8 +76,6 @@ class SdlcAgent(ABC):
 
 
 class SdlcExecutor(SdlcAgent, Executor):
-    """Base class for all SDLC pipeline agent-executors. Combines SdlcAgent with Executor."""
-
     def __init__(
         self,
         client: OpenAIChatCompletionClient | None = None,

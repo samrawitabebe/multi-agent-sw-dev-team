@@ -8,14 +8,11 @@ from models import DeploymentStatus, HitlDecision
 
 class HitlLabel(StrEnum):
     PROCEED = "Proceed"
-    APPROVE = "Approve"
-    DEPLOY = "Deploy"
     RETRY = "Retry"
     REGENERATE = "Regenerate"
     GUIDANCE = "Guidance"
     OVERRIDE = "Override"
     TRUST_REVIEWER = "Trust reviewer"
-    REJECT = "Reject"
     SKIP = "Skip"
     ABORT = "Abort"
 

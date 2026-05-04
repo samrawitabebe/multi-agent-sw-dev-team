@@ -43,8 +43,7 @@ _PREFERRED_LABELS_BY_AGENT: dict[str, list[str]] = {
     # signal — the alternative (Override) routinely shoves rejected code
     # past the quality gate and into QA, which then has to undo it.
     "Reviewer": ["Skip"],
-    "QA": ["Reject"],  # be strict on smoke ambiguity
-    "DevOps": ["Deploy"],  # auto-merge approved stories
+    "BacklogManager": ["Proceed"],  # finalise delivery once all stories processed
 }
 
 _FALLBACK_LABEL_PRIORITY: list[str] = [

@@ -37,6 +37,7 @@ def build_sdlc_workflow(
     builder.add_switch_case_edge_group(
         manager,
         [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
             Case(
                 condition=lambda res: isinstance(res, DeploymentStatus) and res.status in ("COMPLETE", "ABORTED"),
                 target=end,
@@ -94,6 +95,10 @@ def build_sdlc_workflow(
             Case(
                 condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "Reviewer",
                 target=reviewer,
+            ),
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "BacklogManager",
+                target=manager,
             ),
             Default(target=end),
         ],

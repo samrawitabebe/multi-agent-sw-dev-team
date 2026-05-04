@@ -2,11 +2,21 @@ from pathlib import Path
 
 from agent_framework import Executor, WorkflowContext, handler
 
-from models import Backlog, DeploymentRecord, DeploymentStatus, HitlDecision, UserStory
+from hitl.labels import HitlLabel
+from models import (
+    Backlog,
+    DeploymentRecord,
+    DeploymentStatus,
+    HitlDecision,
+    HitlOption,
+    HitlRequest,
+    UserStory,
+)
 from sandbox.profiles import detect_profile, plan_from_profile
 from utils.deployment_report import render_report
 from utils.logging import log
 from utils.state import get_workflow_state, set_workflow_state
+from utils.text import slug
 
 
 class BacklogManager(Executor):
@@ -17,7 +27,7 @@ class BacklogManager(Executor):
     async def process_next(
         self,
         incoming: Backlog | DeploymentStatus,
-        ctx: WorkflowContext[UserStory | DeploymentStatus],
+        ctx: WorkflowContext[UserStory | DeploymentStatus | HitlRequest],
     ) -> None:
         state = get_workflow_state(ctx)
 
@@ -53,13 +63,22 @@ class BacklogManager(Executor):
             state.qa_feedback_history = []
 
         if not state.pending_stories:
-            log.info("No more stories in backlog.")
+            log.info("No more stories in backlog — requesting final delivery approval.")
             set_workflow_state(ctx, state)
             await ctx.send_message(
-                DeploymentStatus(
-                    environment="local",
-                    status="COMPLETE",
-                    details="The project has been successfully finalized.",
+                HitlRequest(
+                    return_to="BacklogManager",
+                    agent="BacklogManager",
+                    reason="All stories processed. Approve final delivery?",
+                    context={
+                        "Successful": str(sum(1 for r in state.deployment_log if r.status == "SUCCESS")),
+                        "Skipped": str(sum(1 for r in state.deployment_log if r.status == "SKIPPED")),
+                        "Failed": str(sum(1 for r in state.deployment_log if r.status == "FAILED")),
+                    },
+                    options=[
+                        HitlOption(label=HitlLabel.PROCEED, description="Finalize and write the deployment report"),
+                        HitlOption(label=HitlLabel.ABORT, description="Abort without finalizing delivery"),
+                    ],
                 )
             )
             return
@@ -72,6 +91,31 @@ class BacklogManager(Executor):
         log.info(f"Starting work on: {current_story.title}")
 
         await ctx.send_message(current_story)
+
+    @handler
+    async def finalize_delivery(
+        self,
+        decision: HitlDecision,
+        ctx: WorkflowContext[DeploymentStatus],
+    ) -> None:
+        if decision.label == HitlLabel.ABORT:
+            log.warning("BacklogManager: final delivery aborted by human.")
+            await ctx.send_message(
+                DeploymentStatus(
+                    environment="local",
+                    status="ABORTED",
+                    details="Final delivery aborted by human.",
+                )
+            )
+            return
+        log.info("BacklogManager: final delivery approved by human.")
+        await ctx.send_message(
+            DeploymentStatus(
+                environment="local",
+                status="COMPLETE",
+                details="Final delivery approved by human.",
+            )
+        )
 
 
 class End(Executor):
@@ -99,9 +143,9 @@ class End(Executor):
     def _write_report(self, state) -> None:
         if not state.deployment_log:
             return
-        slug = _slug(self._project_name)
-        tar_path = self._deploy_dir / f"{slug}.tar"
-        tag = f"app-{slug}:deploy"
+        project_slug = slug(self._project_name)
+        tar_path = self._deploy_dir / f"{project_slug}.tar"
+        tag = f"app-{project_slug}:deploy"
 
         tree = self._repo.read_main_tree()
         if tree:
@@ -122,12 +166,6 @@ class End(Executor):
             test_cmd=test_cmd,
         )
         self._deploy_dir.mkdir(parents=True, exist_ok=True)
-        out_path = self._deploy_dir / f"{slug}-REPORT.md"
+        out_path = self._deploy_dir / f"{project_slug}-REPORT.md"
         out_path.write_text(report, encoding="utf-8")
         log.info(f"End: deployment report written to {out_path}.")
-
-
-def _slug(name: str) -> str:
-    import re
-
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "app"

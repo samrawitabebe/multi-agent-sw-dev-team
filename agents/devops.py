@@ -1,4 +1,3 @@
-import re
 import tempfile
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from utils.deployment_report import render_report
 from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state
+from utils.text import slug
 
 # Deploy task settings — match the deploy.yml that devops-configure-task generates.
 DEPLOY_OUTPUT_DIR = Path("./deploy")
@@ -119,8 +119,8 @@ class DevOps(SdlcExecutor):
             )
 
         DEPLOY_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        tag = f"app-{self._slug(self._memory.project_name)}:deploy"
-        tar_path = DEPLOY_OUTPUT_DIR / f"{self._slug(self._memory.project_name)}.tar"
+        tag = f"app-{slug(self._memory.project_name)}:deploy"
+        tar_path = DEPLOY_OUTPUT_DIR / f"{slug(self._memory.project_name)}.tar"
 
         report = self._render_image_report(state, tag, tar_path, plan)
 
@@ -157,10 +157,6 @@ class DevOps(SdlcExecutor):
         )
         log.info(f"DevOps: local image ready —\n{details}")
         return DeploymentStatus(environment="local", status="SUCCESS", details=details)
-
-    @staticmethod
-    def _slug(name: str) -> str:
-        return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "app"
 
     def _render_image_report(self, state: WorkflowState, tag: str, tar_path: Path, plan: ExecutionPlan) -> str:
         log_for_image = list(state.deployment_log)

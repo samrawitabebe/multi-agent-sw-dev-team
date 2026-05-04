@@ -13,8 +13,6 @@ TIMEOUT_PLAN = 30
 
 
 class SandboxPlanner(SdlcAgent):
-    """Plans Docker sandbox execution for a code snapshot. Falls back to the LLM when no RuntimeProfile matches."""
-
     def __init__(self, client: OpenAIChatCompletionClient):
         super().__init__(client=client)
 
