@@ -23,6 +23,10 @@ poetry run python main.py
 poetry run uvicorn api.app:app --reload --port 8000
 ```
 
+Runtime data (`repo/`, `deploy/`, `.checkpoints/`) lives at the project root,
+outside the watched tree, so the workflow's writes don't trigger reloads
+mid-run.
+
 ## Layout
 
 ```

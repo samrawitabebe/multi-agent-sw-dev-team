@@ -13,8 +13,11 @@ Runs in two modes:
 
 ```
 multi-agent-sw-dev-team/
-├── backend/   Python workflow + FastAPI server  (see backend/README.md)
-└── frontend/  React + Vite UI                   (see frontend/README.md)
+├── backend/        Python workflow + FastAPI server  (see backend/README.md)
+├── frontend/       React + Vite UI                   (see frontend/README.md)
+├── repo/           Local repo workflow commits to (gitignored)
+├── deploy/         Built docker tars + reports       (gitignored)
+└── .checkpoints/   Workflow checkpoints              (gitignored)
 ```
 
 ## Quickstart

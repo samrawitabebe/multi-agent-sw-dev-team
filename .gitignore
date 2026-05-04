@@ -8,3 +8,8 @@
 .env
 .env.local
 .env.*.local
+
+# Runtime data (workflow output)
+/repo/
+/deploy/
+/.checkpoints/
