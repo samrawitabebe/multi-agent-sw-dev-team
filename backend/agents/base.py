@@ -7,7 +7,7 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from pydantic import BaseModel, ValidationError
 
 from memory.project import ProjectMemory
-from utils.prompts import load_project_standards
+from prompts import load_project_standards
 
 T = TypeVar("T", bound=BaseModel)
 

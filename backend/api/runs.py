@@ -3,9 +3,15 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
-from main import stream_sdlc_workflow
 from models import HitlDecision, HitlRequest
 from utils.logging import log
+from workflow import stream_sdlc_workflow
+
+
+@dataclass
+class _PendingHitl:
+    request: "HitlRequest"
+    future: asyncio.Future
 
 
 @dataclass
@@ -13,8 +19,9 @@ class Run:
     id: str
     project_name: str
     requirement: str
+    mode: str
     queue: asyncio.Queue = field(default_factory=asyncio.Queue)
-    pending_hitl: dict[str, asyncio.Future] = field(default_factory=dict)
+    pending_hitl: dict[str, _PendingHitl] = field(default_factory=dict)
     task: asyncio.Task | None = None
     finished: bool = False
 
@@ -26,19 +33,34 @@ def get(run_id: str) -> Run | None:
     return _runs.get(run_id)
 
 
-def start(project_name: str, requirement: str) -> Run:
+def start(project_name: str, requirement: str, mode: str) -> Run:
     run_id = uuid.uuid4().hex[:12]
-    run = Run(id=run_id, project_name=project_name, requirement=requirement)
+    run = Run(id=run_id, project_name=project_name, requirement=requirement, mode=mode)
     _runs[run_id] = run
     run.task = asyncio.create_task(_drive_run(run))
     return run
 
 
-async def submit_hitl(run: Run, request_id: str, decision: HitlDecision) -> bool:
-    fut = run.pending_hitl.pop(request_id, None)
-    if fut is None or fut.done():
+async def submit_hitl(
+    run: Run,
+    request_id: str,
+    *,
+    label: str,
+    choice: int,
+    guidance: str | None,
+) -> bool:
+    pending = run.pending_hitl.pop(request_id, None)
+    if pending is None or pending.future.done():
         return False
-    fut.set_result(decision)
+    decision = HitlDecision(
+        return_to=pending.request.return_to,
+        agent=pending.request.agent,
+        reason=pending.request.reason,
+        choice=choice,
+        label=label,
+        guidance=guidance,
+    )
+    pending.future.set_result(decision)
     return True
 
 
@@ -56,7 +78,7 @@ async def _drive_run(run: Run) -> None:
     async def resolver(req: HitlRequest) -> HitlDecision:
         request_id = uuid.uuid4().hex[:12]
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
-        run.pending_hitl[request_id] = fut
+        run.pending_hitl[request_id] = _PendingHitl(request=req, future=fut)
         await run.queue.put(
             {
                 "type": "hitl_request",
@@ -73,7 +95,12 @@ async def _drive_run(run: Run) -> None:
         return decision
 
     try:
-        async for event in stream_sdlc_workflow(run.requirement, run.project_name, hitl_resolver=resolver):
+        async for event in stream_sdlc_workflow(
+            run.requirement,
+            run.project_name,
+            mode=run.mode,
+            hitl_resolver=resolver,  # type: ignore[arg-type]
+        ):
             await run.queue.put(_serialise_event(event))
         await run.queue.put({"type": "done"})
     except Exception as e:
@@ -88,14 +115,10 @@ def _serialise_event(event) -> dict:
     base: dict = {"type": event.type, "executor_id": getattr(event, "executor_id", None)}
     if event.type == "executor_completed":
         base["data"] = _format_data(getattr(event, "data", None))
-    elif event.type == "tool_call":
-        base["tool_name"] = getattr(event, "tool_name", None)
-        base["arguments"] = getattr(event, "arguments", None)
-    elif event.type == "tool_result":
-        base["tool_name"] = getattr(event, "tool_name", None)
-        base["result"] = str(getattr(event, "result", ""))[:500]
-    elif event.type == "error":
+    elif event.type in ("error", "executor_failed"):
         base["error"] = str(getattr(event, "error", ""))
+    elif event.type == "warning":
+        base["message"] = str(getattr(event, "message", ""))
     return base
 
 

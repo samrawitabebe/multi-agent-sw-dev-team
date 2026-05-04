@@ -5,8 +5,8 @@ from agents.base import SdlcExecutor
 from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
 from models import Backlog, DeploymentStatus, HitlDecision, HitlOption, HitlRequest
+from prompts import get_prompt
 from utils.logging import log
-from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
 
 _MIN_STORIES = 5

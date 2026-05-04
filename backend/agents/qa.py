@@ -4,17 +4,17 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from agents.base import SdlcExecutor
 from agents.sandbox_planner import SandboxPlanner
 from config import GITHUB_OWNER, GITHUB_TOKEN, repo
-from github_repository import clone_repo
 from models import (
     ExecutionResult,
     QAFeedback,
     ReviewerFeedback,
     WorkflowState,
 )
+from prompts import get_prompt
+from repos.github import clone_repo
 from sandbox import DockerSandbox
 from utils.formatters import build_patch_context
 from utils.logging import log
-from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
 
 

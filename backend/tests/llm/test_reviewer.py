@@ -3,9 +3,9 @@ from agent_framework import Executor, WorkflowBuilder, WorkflowContext, handler
 
 from agents.reviewer import Reviewer
 from config import CODER_MODEL, GITHUB_OWNER, openai_client
-from github_repository import GithubRepository
 from memory import ProjectMemory
 from models import CodeIncrement, PatchSet, ReviewResult, UserStory, WorkflowState
+from repos.github import GithubRepository
 from tests.constants import DEFAULT_REPO_NAME, REVIEWER_PROJECT_NAME
 from utils.state import set_workflow_state
 

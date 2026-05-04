@@ -22,14 +22,14 @@ def get_prompt(name: str, version: int | None = None, variables: dict | None = N
         except Exception as e:
             log.warning(f"Langfuse prompt '{name}' unavailable ({e}). Using fallback.")
 
-    from prompts import _FALLBACK_PROMPTS
+    from prompts.library import _FALLBACK_PROMPTS
 
     fallback = _FALLBACK_PROMPTS.get(name)
     if fallback:
         return _compile_prompt(fallback, variables or {})
 
     raise RuntimeError(
-        f"Prompt '{name}' not found in Langfuse and no fallback is defined. Add a fallback to prompts.py."
+        f"Prompt '{name}' not found in Langfuse and no fallback is defined. Add a fallback to prompts/library.py."
     )
 
 

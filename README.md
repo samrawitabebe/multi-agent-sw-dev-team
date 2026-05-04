@@ -1,32 +1,38 @@
 # multi-agent-sw-dev-team
 
-## Install project dependencies
+A multi-agent SDLC orchestrator. ProductOwner → Developer → Reviewer → QA →
+DevOps, with human-in-the-loop gates at risky steps and end-of-project memory
+persistence via mem0.
 
-#### Install base project dependecies
-```bash
-pip install .
+Runs in two modes:
+
+- **Local** — sandboxed builds via Docker, no external services.
+- **Integrated** — real GitHub PRs, CI, and Actions-driven deploys via the GitHub MCP server.
+
+## Layout
+
+```
+multi-agent-sw-dev-team/
+├── backend/   Python workflow + FastAPI server  (see backend/README.md)
+└── frontend/  React + Vite UI                   (see frontend/README.md)
 ```
 
-#### To use Microsoft Agent Framework
+## Quickstart
+
 ```bash
-pip install -e ".[microsoft-agent-framework]" --pre
+# terminal 1
+cd backend && poetry install
+poetry run uvicorn api.app:app --reload --port 8000
+
+# terminal 2
+cd frontend && npm install
+npm run dev
 ```
 
-#### To use langgraph
-```bash
-pip install -e ".[langgraph]"
-```
+Open http://localhost:5173.
 
-## Testing
-Run all tests:
-```bash
-poetry install
-poetry run pytest
-```
+CLI mode (no UI) is also supported:
 
-Run test categories:
 ```bash
-poetry run pytest -m unit
-poetry run pytest -m integration
-poetry run pytest -m llm
+cd backend && poetry run python main.py
 ```

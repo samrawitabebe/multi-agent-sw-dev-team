@@ -16,7 +16,7 @@ import os
 import pytest
 
 from config import GITHUB_OWNER, GITHUB_TOKEN
-from github_repository import _unwrap_mcp
+from repos.github import _unwrap_mcp
 from tools.mcp_tools import github_mcp_tool
 
 

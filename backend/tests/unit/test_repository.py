@@ -3,7 +3,7 @@ import json
 import pytest
 
 from models import PatchSet
-from repository import Repository
+from repos.local import Repository
 
 
 @pytest.fixture

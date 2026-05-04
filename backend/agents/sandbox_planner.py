@@ -3,11 +3,11 @@ import asyncio
 from agent_framework.openai import OpenAIChatCompletionClient
 
 from agents.base import SdlcAgent
+from prompts import get_prompt
 from sandbox.models import ExecutionPlan
 from sandbox.profiles import RuntimeProfile, plan_from_profile
 from utils.formatters import format_codebase
 from utils.logging import log
-from utils.prompts import get_prompt
 
 TIMEOUT_PLAN = 30
 

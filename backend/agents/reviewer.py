@@ -4,7 +4,6 @@ from pydantic import ValidationError
 
 from agents.base import SdlcExecutor
 from config import GITHUB_OWNER, repo
-from github_repository import GithubRepository
 from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
 from models import (
@@ -16,10 +15,11 @@ from models import (
     ReviewerFeedback,
     UserStory,
 )
+from prompts import get_prompt
+from repos.github import GithubRepository
 from utils.formatters import build_patch_context, format_acceptance_criteria, format_codebase
 from utils.llm_output import last_assistant_json
 from utils.logging import log
-from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
 
 CI_WORKFLOW_FILE = "ci.yml"

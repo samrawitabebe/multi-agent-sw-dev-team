@@ -17,10 +17,10 @@ from agent_framework import FileCheckpointStorage
 from agents import Developer, DevOps, End, HumanGate, ProductOwner, QAEngineer, Reviewer, SandboxPlanner
 from agents.orchestration import BacklogManager
 from config import CHECKPOINT_DIR, CODER_MODEL, openai_client, repo
-from main import build_sdlc_workflow
 from memory import ProjectMemory
 from sandbox.executor import _docker_available
 from tests.llm._e2e_drive import drive_workflow
+from workflow import build_sdlc_workflow
 
 
 @pytest.fixture

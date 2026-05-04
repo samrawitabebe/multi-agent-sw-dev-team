@@ -31,11 +31,11 @@ from agents import Developer, DevOps, End, HumanGate, ProductOwner, QAEngineer, 
 from agents.devops import DEPLOY_OUTPUT_DIR
 from agents.orchestration import BacklogManager
 from config import CHECKPOINT_DIR, CODER_MODEL, GITHUB_TOKEN, openai_client, repo
-from main import build_sdlc_workflow
 from memory import ProjectMemory
 from sandbox.executor import _docker_available
 from tests.llm._e2e_drive import drive_workflow
 from utils.text import slug
+from workflow import build_sdlc_workflow
 
 
 def _build_integrated_workflow(project_name: str, repo_name: str):

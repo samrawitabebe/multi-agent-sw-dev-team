@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_framework.openai import OpenAIChatCompletionClient
 from dotenv import load_dotenv
 
-from repository import Repository
+from repos.local import Repository
 
 load_dotenv()
 

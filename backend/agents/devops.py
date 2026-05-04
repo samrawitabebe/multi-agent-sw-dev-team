@@ -6,15 +6,15 @@ from agent_framework.openai import OpenAIChatCompletionClient
 
 from agents.base import SdlcExecutor
 from config import GITHUB_OWNER, GITHUB_TOKEN, repo
-from github_repository import GithubRepository, clone_repo
 from memory.project import ProjectMemory
 from models import DeploymentStatus, QAFeedback, WorkflowState
+from prompts import get_prompt
+from repos.github import GithubRepository, clone_repo
 from sandbox.executor import _docker_available, _run, _write_tree
 from sandbox.models import ExecutionPlan
 from sandbox.profiles import detect_profile, plan_from_profile
 from utils.deployment_report import render_report
 from utils.logging import log
-from utils.prompts import get_prompt
 from utils.state import get_workflow_state
 from utils.text import slug
 

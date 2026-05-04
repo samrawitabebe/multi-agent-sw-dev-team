@@ -4,10 +4,10 @@ from agent_framework import Agent
 from agent_framework.openai import OpenAIChatCompletionClient
 
 from memory.provider import ProjectMemoryProvider
+from prompts import get_prompt
 from utils.formatters import format_codebase
 from utils.llm_output import last_assistant_text
 from utils.logging import log
-from utils.prompts import get_prompt
 
 
 def _sanitise(project_name: str) -> str:

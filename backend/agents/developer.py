@@ -21,11 +21,11 @@ from models import (
     UserStory,
     WorkflowState,
 )
+from prompts import get_prompt
 from utils.formatters import build_patch_context, format_acceptance_criteria, format_codebase
 from utils.llm_output import last_assistant_json
 from utils.logging import log
 from utils.patches import merge_patches
-from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
 
 

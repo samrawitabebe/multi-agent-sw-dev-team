@@ -11,7 +11,6 @@ from agent_framework import Executor, WorkflowContext, handler
 
 from agents.human_gate import HumanGate
 from agents.orchestration import BacklogManager, End
-from main import build_sdlc_workflow
 from models import (
     Backlog,
     CodeIncrement,
@@ -25,6 +24,7 @@ from models import (
     UserStory,
 )
 from utils.state import get_workflow_state, set_workflow_state
+from workflow import build_sdlc_workflow
 
 
 class _DummyRepo:

@@ -5,14 +5,13 @@ from sse_starlette.sse import EventSourceResponse
 
 from api import runs
 from api.schemas import HitlSubmission, StartRunRequest, StartRunResponse
-from models import HitlDecision
 
 router = APIRouter(prefix="/api")
 
 
 @router.post("/runs", response_model=StartRunResponse)
 async def start_run(req: StartRunRequest) -> StartRunResponse:
-    run = runs.start(project_name=req.project_name, requirement=req.requirement)
+    run = runs.start(project_name=req.project_name, requirement=req.requirement, mode=req.mode)
     return StartRunResponse(run_id=run.id)
 
 
@@ -34,14 +33,13 @@ async def resolve_hitl(run_id: str, body: HitlSubmission) -> dict:
     run = runs.get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
-    decision = HitlDecision(
-        agent="",
-        reason="",
-        choice=body.choice,
+    accepted = await runs.submit_hitl(
+        run,
+        body.request_id,
         label=body.label,
+        choice=body.choice,
         guidance=body.guidance,
     )
-    accepted = await runs.submit_hitl(run, body.request_id, decision)
     if not accepted:
         raise HTTPException(status_code=409, detail="HITL request not pending or already resolved.")
     return {"status": "accepted"}
