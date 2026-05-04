@@ -140,10 +140,6 @@ class GithubRepository:
             self._tool_cm = None
             self._tool = None
 
-    # ------------------------------------------------------------------
-    # Workflow / actions
-    # ------------------------------------------------------------------
-
     async def trigger_workflow(self, workflow_id: str, ref: str = "main") -> None:
         await self._tool.call_tool(
             "actions_run_trigger",
@@ -244,10 +240,6 @@ class GithubRepository:
                 dst.write(src.read())
         return dest_path
 
-    # ------------------------------------------------------------------
-    # Pull requests
-    # ------------------------------------------------------------------
-
     async def list_open_prs(self, per_page: int = 1) -> list[dict]:
         raw = await self._tool.call_tool(
             "list_pull_requests",
@@ -296,61 +288,92 @@ class GithubRepository:
         data = _unwrap_mcp(raw)
         return data if isinstance(data, list) else []
 
-    async def get_review_comments(self, pr_number: int) -> list[dict]:
-        """Inline file/line review comments — distinct from review-level bodies."""
+    async def get_file_or_none(self, path: str, ref: str = "main") -> str | None:
+        """Return file text content if it exists, None on 404 or any error."""
         try:
             raw = await self._tool.call_tool(
-                "pull_request_read",
-                method="get_review_comments",
+                "get_file_contents",
                 owner=self.owner,
                 repo=self.repo_name,
-                pullNumber=pr_number,
+                path=path,
+                ref=ref,
             )
         except Exception:
-            return []
+            return None
         data = _unwrap_mcp(raw)
-        return data if isinstance(data, list) else []
+        if isinstance(data, str):
+            return data
+        if isinstance(data, dict):
+            content = data.get("content")
+            if isinstance(content, str):
+                try:
+                    return base64.b64decode(content).decode("utf-8")
+                except Exception:
+                    return content
+            for key in ("text", "decoded_content"):
+                value = data.get(key)
+                if isinstance(value, str):
+                    return value
+        return None
 
-    async def fetch_review_feedback(self, pr_number: int) -> str:
-        """Format reviewer-posted feedback for injection into a developer prompt.
+    async def push_file(self, path: str, content: str, branch: str, message: str) -> None:
+        await self._tool.call_tool(
+            "push_files",
+            owner=self.owner,
+            repo=self.repo_name,
+            branch=branch,
+            message=message,
+            files=[{"path": path, "content": content}],
+        )
 
-        Combines review-level bodies (from `get_reviews`) and inline file/line
-        comments (from `get_review_comments`) into a single markdown block.
-        """
-        reviews = await self.get_reviews(pr_number)
-        inline = await self.get_review_comments(pr_number)
-
-        parts: list[str] = []
-        for r in reviews:
-            body = (r.get("body") or "").strip()
-            if not body:
+    async def wait_for_pr_workflow_run(
+        self,
+        workflow_file: str,
+        branch: str,
+        poll_interval: int = 5,
+        max_attempts: int = 60,
+    ) -> tuple[str | None, int | None]:
+        """Poll for the most recent run of `workflow_file` on `branch`. Return
+        (conclusion, run_id) once the run reaches a terminal state, (None, None)
+        on timeout. `conclusion` is GitHub's terminal status string —
+        'success', 'failure', 'cancelled', 'timed_out', 'action_required', etc."""
+        for _ in range(max_attempts):
+            await asyncio.sleep(poll_interval)
+            try:
+                raw = await self._tool.call_tool(
+                    "actions_list",
+                    method="list_workflow_runs",
+                    owner=self.owner,
+                    repo=self.repo_name,
+                    resource_id=workflow_file,
+                    branch=branch,
+                    perPage=1,
+                )
+            except Exception:
                 continue
-            author = ((r.get("user") or {}).get("login")) or "reviewer"
-            parts.append(f"### {author} review\n{body}")
-
-        for c in inline:
-            body = (c.get("body") or "").strip()
-            if not body:
+            data = _unwrap_mcp(raw)
+            runs = data.get("workflow_runs") if isinstance(data, dict) else data
+            if not runs:
                 continue
-            path = c.get("path") or "?"
-            line = c.get("line") or c.get("original_line") or "?"
-            author = ((c.get("user") or {}).get("login")) or "reviewer"
-            parts.append(f"### {author} comment on {path}:{line}\n{body}")
+            run = runs[0] if isinstance(runs, list) else runs
+            if run.get("status") != "completed":
+                continue
+            return run.get("conclusion"), run.get("id")
+        return None, None
 
-        return "\n\n".join(parts) if parts else "(no review feedback posted on the PR)"
-
-    # ------------------------------------------------------------------
-    # Source tree
-    # ------------------------------------------------------------------
-
-    async def clone_main_tree(self) -> dict[str, str]:
-        return await clone_repo(self.owner, self.repo_name, self._token)
-
-    # ------------------------------------------------------------------
-    # HTTP — used by download_artifact for the redirected URL case
-    # ------------------------------------------------------------------
+    async def merge_pull_request(self, pr_number: int, merge_method: str = "squash") -> dict:
+        raw = await self._tool.call_tool(
+            "merge_pull_request",
+            owner=self.owner,
+            repo=self.repo_name,
+            pullNumber=pr_number,
+            merge_method=merge_method,
+        )
+        return _unwrap_mcp(raw) or {}
 
     async def _http_download(self, url: str) -> bytes:
+        """Authenticated HTTP GET. Used to fetch artifact zips and other
+        binary blobs that the MCP server returns as a redirect URL."""
         headers = {"Accept": "application/vnd.github+json"}
         if "github.com" in url:
             headers["Authorization"] = f"Bearer {self._token}"

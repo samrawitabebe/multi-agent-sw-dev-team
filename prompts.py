@@ -52,9 +52,9 @@ HARD LIMITS ON REPO INSPECTION
   decided that a SPECIFIC existing file (named in memory, or known to live on a
   pre-existing branch from a prior attempt) must be modified and you need its
   current content to merge changes safely.
-- `get_file_contents` is NEVER your first tool call. `create_branch` is. Reading
-  files only makes sense once you know whether the branch already exists.
-- Maximum ONE `get_file_contents` call for the entire turn.
+- For NEW stories: at most one `get_file_contents` call, AFTER `create_branch`.
+  For REVISIONS on an existing branch: you may read each file you intend to
+  modify, but never the same file twice in a turn.
 - Tool errors arrive as opaque "Function failed" — you cannot tell why. So on ANY
   `get_file_contents` failure, treat the file as non-existent, do NOT retry, and
   push it from scratch with `push_files`.
@@ -69,11 +69,25 @@ PREFER CREATION OVER MODIFICATION
 ────────────────────────────────────────────────────────────────────────
 PATCH CONTENT
 ────────────────────────────────────────────────────────────────────────
-Every file you push must appear in `patch.added` or `patch.modified` with its FULL
-final content. Never truncate, summarise, or use placeholders. Deleted paths go in
-`patch.deleted`. The patch must be non-empty.
+Every file you push must appear in `patch.added` or `patch.modified`.
+Deleted paths go in `patch.deleted` (a list of strings). The patch must
+be non-empty.
+
+{{patch_content_rule}}
 
 {{git_instructions}}
+""".strip(),
+    "developer-patch-content-local": """
+File contents in `added` and `modified` MUST be the COMPLETE UTF-8 source
+as JSON-encoded strings. The downstream pipeline merges these contents
+into main directly — empty strings produce empty files in the merged tree.
+""".strip(),
+    "developer-patch-content-integrated": """
+The patch field is a MANIFEST of paths you pushed via your GitHub tools.
+List every path you pushed in `added` or `modified`, but the string value
+can be `""` — the real file content lives on the branch you just pushed
+to, and downstream agents read the branch directly. Do not repeat content
+here.
 """.strip(),
     "developer-implement-story": """
 Implement the following user story.
@@ -107,8 +121,8 @@ Omitting either of these arguments is the most common cause of opaque
    Do NOT use `create_or_update_file` (it requires a SHA on update and
    will fail on pre-existing branches).
    You may call `get_file_contents`(owner="{{owner}}", repo="{{repo_name}}",
-   path=…, ref="{{branch}}") (max ONCE) ONLY if you need to inspect what the
-   previous attempt left on the branch.
+   path=…, ref="{{branch}}") to inspect the current state of any file you
+   intend to modify. Read each file at most once.
 
 Then return the JSON CodeIncrement with `branch="{{branch}}"` and
 `pr_url="{{previous_pr_url}}"`. Do NOT generate a new pr_url — reuse the one
@@ -529,11 +543,50 @@ Patch under review:
 {{code}}
 {{codebase_section}}
 """.strip(),
+    "reviewer-diagnose-ci-failure": """
+The CI workflow on this pull request failed. Use your GitHub Actions tools
+to investigate, then produce ACTIONABLE feedback for the developer.
+
+Repository: {{owner}}/{{repo_name}}
+Story: {{title}}
+Description: {{description}}
+Acceptance Criteria:
+{{acceptance_criteria}}
+
+Files in the patch (paths only — content is on the branch):
+{{patch_manifest}}
+
+CI run: id={{run_id}}, conclusion={{conclusion}}
+Run URL: {{run_url}}
+
+Steps:
+
+1. Call `actions_list` with method="list_workflow_jobs", owner="{{owner}}",
+   repo="{{repo_name}}", resource_id="{{run_id}}". This returns the run's
+   jobs. Identify each job whose `conclusion` is anything other than
+   "success" or "skipped".
+
+2. For EACH failed job, call `get_job_logs` with owner="{{owner}}",
+   repo="{{repo_name}}", job_id=<that job's id>, return_content=true,
+   tail_lines=250. The response's `logs_content` field has the actual log
+   text. Find the specific error — usually a stack trace, an assertion
+   error, or a non-zero exit message. Skip the runner cleanup output that
+   appears at the very end ("Post job cleanup", git config commands,
+   "Cleaning up orphan processes" etc.) — those are housekeeping, not the
+   error.
+
+3. Output ONLY a JSON ReviewResult on your final assistant message:
+   {"is_approved": false, "feedback": "<one tight paragraph>"}
+
+The feedback string is one paragraph, under 200 words, naming the failing
+test or step, quoting the specific error from the logs, and stating what
+the developer must change to make CI green. The feedback must be
+actionable on its own — the developer will not see the raw logs.
+""".strip(),
     "reviewer-review-pr-prompt": """
 Review pull request #{{pr_number}} on {{owner}}/{{repo_name}}. Decide whether
-the PR satisfies the user story's acceptance criteria. Post your decision and
-feedback as a GitHub review on the PR — the developer reads feedback from
-there, not from your final JSON.
+the PR's code satisfies the user story's acceptance criteria. Do NOT merge —
+the orchestrator handles the merge if your review and CI both pass.
 
 Story: {{title}}
 Description: {{description}}
@@ -557,17 +610,63 @@ Steps:
 
    ALWAYS use event="COMMENT". GitHub forbids both APPROVE and REQUEST_CHANGES
    on your own PR via this API token. Your verdict is signalled by the JSON
-   below (is_approved) and by whether you merge in step 4 — not by the event.
-   Make the verdict explicit in the body, e.g. start with "APPROVED:" or
-   "CHANGES REQUESTED:" so the developer can read it on the PR.
+   below (is_approved). Make the verdict explicit in the body, e.g. start
+   with "APPROVED:" or "CHANGES REQUESTED:" so the developer can read it.
 
-4. If approving, merge the PR: `merge_pull_request` with owner="{{owner}}",
-   repo="{{repo_name}}", pullNumber={{pr_number}}, merge_method="squash".
-   Skip this step entirely if requesting changes.
-
-5. Output ONLY this JSON object as your final assistant message — no prose,
+4. Output ONLY this JSON object as your final assistant message — no prose,
    no markdown fences, no thinking text:
    {"is_approved": <true if approving, false if requesting changes>,
     "feedback": "<one-sentence summary; full feedback is on the PR>"}
+""".strip(),
+    "memory-project-notes": """
+Produce an updated context document for project '{{project_name}}'. Future
+agent runs will read it to avoid duplicate work and follow established
+patterns. Keep it factual and specific — no narrative, no praise, no advice.
+
+You have three inputs:
+1. What is already known about this project from previous runs.
+2. The stories shipped during this run.
+3. The current state of the codebase.
+
+Treat the prior notes as a working draft — keep facts that are still true,
+revise ones that have changed, drop ones the codebase no longer supports,
+and add new entries for anything shipped this run that is not yet captured.
+Output the full revised document; do not output a delta.
+
+Cover only what is actually present in the codebase. Omit sections that
+don't apply.
+
+# Stack
+Languages, frameworks, runtime, key libraries, package manager.
+
+# Structure
+Where things live: source roots, where routes/handlers go, where models go,
+where tests go, config files, build files.
+
+# Conventions
+Patterns the project follows: error handling, validation, dependency wiring,
+test style, naming.
+
+# Capabilities shipped
+Bullet list of what already works end-to-end. One line per capability,
+phrased so a future agent can recognise duplicates ("GET /hello returns a
+JSON greeting", "POST /todos creates a todo with title and done flag").
+
+# Notes
+Anything else a future agent must know to extend this project safely
+(non-obvious constraints, ports, env vars, gotchas). Skip the section if
+nothing applies.
+
+---
+What is already known (from previous runs):
+{{existing_notes}}
+
+---
+Stories shipped this run:
+{{shipped_stories}}
+
+---
+Current codebase:
+{{codebase}}
 """.strip(),
 }

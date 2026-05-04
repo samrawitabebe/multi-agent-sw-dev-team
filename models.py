@@ -108,7 +108,7 @@ class WorkflowState(BaseModel):
     artifact: CodeIncrement | None = None
     execution_result: ExecutionResult | None = None
     revision_count: int = 0
-    consecutive_rejection_threshold: int = 2
+    consecutive_rejection_threshold: int = 3
     bug_fix_count: int = 0
     max_bug_fixes: int = 3
     human_guidance: str | None = None

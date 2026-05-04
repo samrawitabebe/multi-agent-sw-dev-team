@@ -1,7 +1,7 @@
 """Shared driver for end-to-end LLM tests (local and integrated).
 
 Runs a workflow to completion with an auto-HITL responder that picks the
-agent's preferred label, falling back to a generic priority list. 
+agent's preferred label, falling back to a generic priority list.
 """
 
 from models import DeploymentStatus, HitlDecision, HitlRequest

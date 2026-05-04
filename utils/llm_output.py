@@ -1,3 +1,4 @@
+import json
 import re
 from typing import Any
 
@@ -11,13 +12,18 @@ def last_assistant_text(response: Any) -> str | None:
     return None
 
 
-def last_assistant_json(response: Any) -> str | None:
-    """Walk assistant messages newest-first, return the first that contains
-    a JSON object — either as the whole stripped text, or embedded inside
-    surrounding prose (`"All done. Here it is:\\n\\n{...}"`).
+def last_assistant_json(response: Any, *, required_keys: tuple[str, ...] = ()) -> str | None:
+    """Walk assistant messages newest-first, return the first JSON object that
+    matches the caller's expected shape.
 
-    Defensive against models that emit scaffolding/thinking text alongside
-    the structured output. Caller is still responsible for `model_validate_json`.
+    A "JSON object" is either the whole stripped message text, or an embedded
+    `{...}` substring (handles `"All done. Here it is:\\n\\n{...}"` cases).
+    When `required_keys` is given, the parsed dict must contain every key —
+    use this to skip tool-call argument blobs the model sometimes emits as
+    free text (e.g. `{"owner": ..., "repo": ..., "path": ...}`) when those
+    keys don't match the structured output you actually want.
+
+    Caller is still responsible for `model_validate_json` on the result.
     """
     for msg in reversed(getattr(response, "messages", []) or []):
         if getattr(msg, "role", None) != "assistant":
@@ -26,12 +32,22 @@ def last_assistant_json(response: Any) -> str | None:
         if not text:
             continue
         candidate = strip_fence(text).strip()
-        if candidate.startswith("{") and candidate.endswith("}"):
-            return candidate
-        first = candidate.find("{")
-        last = candidate.rfind("}")
-        if first != -1 and last > first:
-            return candidate[first : last + 1]
+        if not (candidate.startswith("{") and candidate.endswith("}")):
+            first = candidate.find("{")
+            last = candidate.rfind("}")
+            if first == -1 or last <= first:
+                continue
+            candidate = candidate[first : last + 1]
+        if required_keys:
+            try:
+                parsed = json.loads(candidate)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            if not all(k in parsed for k in required_keys):
+                continue
+        return candidate
     return None
 
 

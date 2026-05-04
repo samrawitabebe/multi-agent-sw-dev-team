@@ -49,7 +49,13 @@ class Developer(SdlcExecutor, HitlMixin):
             if self._repo_name
             else ""
         )
-        return get_prompt("developer-agent-instructions", variables={"git_instructions": git_instructions})
+        patch_content_rule = get_prompt(
+            "developer-patch-content-integrated" if self._repo_name else "developer-patch-content-local"
+        )
+        return get_prompt(
+            "developer-agent-instructions",
+            variables={"git_instructions": git_instructions, "patch_content_rule": patch_content_rule},
+        )
 
     def _tools(self) -> list | None:
         if not self._repo_name:
@@ -156,7 +162,7 @@ class Developer(SdlcExecutor, HitlMixin):
                 "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
                 "feedback": feedback.feedback,
                 "guidance_section": self._guidance_section(state),
-                "previous_code": build_patch_context(artifact),
+                "previous_code": build_patch_context(artifact, manifest_only=bool(self._repo_name)),
                 "codebase_section": self._codebase_section(),
                 "git_steps_section": self._git_steps_section(branch, previous_pr_url=artifact.pr_url),
                 "fetch_comments_instruction": fetch_comments_instruction,
@@ -180,7 +186,7 @@ class Developer(SdlcExecutor, HitlMixin):
                 "qa_history_section": self._qa_history_section(state),
                 "execution_output_section": self._execution_output_section(state),
                 "guidance_section": self._guidance_section(state),
-                "previous_code": build_patch_context(artifact),
+                "previous_code": build_patch_context(artifact, manifest_only=bool(self._repo_name)),
                 "codebase_section": self._codebase_section(),
                 "git_steps_section": self._git_steps_section(branch),
             },
@@ -216,7 +222,7 @@ class Developer(SdlcExecutor, HitlMixin):
         async with self.agent:
             response = await self.agent.run(prompt, session=AgentSession())
 
-        text = last_assistant_json(response)
+        text = last_assistant_json(response, required_keys=("patch",))
         if not text:
             raise ValueError(
                 "Developer: LLM produced no JSON CodeIncrement in any assistant message — "
@@ -247,7 +253,11 @@ class Developer(SdlcExecutor, HitlMixin):
         ctx: WorkflowContext[Any, Any],
         log_label: str = "patch",
     ) -> None:
-        artifact = await self._run_agent(prompt, branch)
+        try:
+            artifact = await self._run_agent(prompt, branch)
+        except Exception as e:
+            await self._emit_failure_hitl(ctx, state, e)
+            return
         if not self._repo_name and state.artifact is not None:
             artifact.patch = merge_patches(state.artifact.patch, artifact.patch)
             log.info(
@@ -263,6 +273,29 @@ class Developer(SdlcExecutor, HitlMixin):
         state.human_guidance = None
         set_workflow_state(ctx, state)
         await ctx.send_message(artifact)
+
+    async def _emit_failure_hitl(self, ctx: WorkflowContext[Any, Any], state: WorkflowState, exc: Exception) -> None:
+        story_title = state.current_story.title if state.current_story else "(unknown)"
+        log.error(f"Developer: failure on '{story_title}' — {type(exc).__name__}: {exc}")
+        await ctx.send_message(
+            HitlRequest(
+                return_to="Developer",
+                agent="Developer",
+                reason=f"Developer failed to produce code for '{story_title}': {type(exc).__name__}.",
+                context={
+                    "Story": story_title,
+                    "Error type": type(exc).__name__,
+                    "Error message": str(exc)[:500],
+                },
+                options=[
+                    HitlOption(label=HitlLabel.RETRY, description="Retry the same story"),
+                    HitlOption(label=HitlLabel.GUIDANCE, description="Provide guidance and retry"),
+                    HitlOption(label=HitlLabel.SKIP, description="Skip this story and move on"),
+                    HitlOption(label=HitlLabel.ABORT, description="Stop the workflow"),
+                ],
+                guidance_prompt="Enter guidance for the developer",
+            )
+        )
 
     @handler
     async def develop_story(

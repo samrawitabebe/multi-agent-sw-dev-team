@@ -10,9 +10,7 @@ WORKFLOW_STATE: str = "workflow_state"
 
 
 class WorkflowStateCorrupted(RuntimeError):
-    """
-    Raised when a checkpointed WorkflowState fails to deserialize.
-    """
+    pass
 
 
 def get_workflow_state(ctx: WorkflowContext[Any]) -> WorkflowState:

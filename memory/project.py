@@ -1,7 +1,13 @@
 import re
 
+from agent_framework import Agent
+from agent_framework.openai import OpenAIChatCompletionClient
+
 from memory.provider import ProjectMemoryProvider
+from utils.formatters import format_codebase
+from utils.llm_output import last_assistant_text
 from utils.logging import log
+from utils.prompts import get_prompt
 
 
 def _sanitise(project_name: str) -> str:
@@ -9,13 +15,6 @@ def _sanitise(project_name: str) -> str:
 
 
 class ProjectMemory:
-    """
-    Mem0 memory layer scoped to a single project.
-
-    Use providers_for(agent_name) to obtain context providers for an Agent.
-    Call store(state) after a story is successfully deployed.
-    """
-
     def __init__(self, project_name: str):
         self.project_name = project_name
         self._user_id = _sanitise(project_name)
@@ -51,62 +50,68 @@ class ProjectMemory:
             )
         ]
 
-    async def store(self, state) -> None:
-        if not self._enabled or not state.current_story:
+    async def _load_existing_notes(self) -> str:
+        try:
+            results = await self._client.get_all(user_id=self._user_id)
+        except Exception as e:
+            log.warning(f"ProjectMemory: could not load existing notes ({e}).")
+            return ""
+        memories = results.get("results", []) if isinstance(results, dict) else results
+        lines = [f"- {m['memory']}" for m in memories or [] if isinstance(m, dict) and m.get("memory")]
+        return "\n".join(lines)
+
+    async def save_project_notes(
+        self,
+        llm_client: OpenAIChatCompletionClient,
+        state,
+        tree: dict[str, str],
+    ) -> None:
+        if not self._enabled:
+            return
+        if not state.deployment_log:
+            log.info("ProjectMemory: nothing deployed — skipping notes.")
             return
 
-        story = state.current_story
-        artifact = state.artifact
-
-        files_added = list(artifact.patch.added.keys()) if artifact else []
-        files_modified = list(artifact.patch.modified.keys()) if artifact else []
-
-        code_sample = ""
-        if artifact:
-            samples = []
-            for fname, content in {**artifact.patch.added, **artifact.patch.modified}.items():
-                samples.append(f"{fname}:\n{content[:300]}")
-            code_sample = "\n\n".join(samples[:3])
-
-        smoke_summary = ""
-        if state.execution_result:
-            smoke_lines = [
-                line for line in state.execution_result.smoke_output.splitlines() if line.startswith("SMOKE")
-            ]
-            smoke_summary = ", ".join(smoke_lines) or "(smoke tests skipped)"
-
-        messages = [
-            {
-                "role": "user",
-                "content": (
-                    f"Story deployed: '{story.title}'\n"
-                    f"Description: {story.description}\n"
-                    f"Files added: {files_added}\n"
-                    f"Files modified: {files_modified}\n"
-                    f"Code sample:\n{code_sample}\n"
-                    f"Smoke results: {smoke_summary}\n"
-                    f"Revisions needed: {state.revision_count}"
-                ),
+        shipped = "\n".join(f"- [{r.status}] {r.story_title}: {r.story_description}" for r in state.deployment_log)
+        existing = await self._load_existing_notes()
+        prompt = get_prompt(
+            "memory-project-notes",
+            variables={
+                "project_name": self.project_name,
+                "shipped_stories": shipped or "(none)",
+                "codebase": format_codebase(tree) if tree else "(empty)",
+                "existing_notes": existing or "(no prior notes — first run)",
             },
-            {
-                "role": "assistant",
-                "content": (
-                    f"Stored. '{story.title}' deployed. "
-                    "I'll remember the tech decisions, file structure, "
-                    "and patterns from this story for future reference."
-                ),
-            },
-        ]
+        )
+
+        try:
+            agent = Agent(
+                name="ProjectNotesWriter",
+                instructions="You produce concise, factual project context notes for future agents.",
+                client=llm_client,
+            )
+            response = await agent.run(prompt)
+        except Exception as e:
+            log.warning(f"ProjectMemory: notes LLM call failed ({e}) — not persisting.")
+            return
+
+        notes = (last_assistant_text(response) or "").strip()
+        if not notes:
+            log.warning("ProjectMemory: notes LLM produced no text — not persisting.")
+            return
 
         try:
             await self._client.add(
-                messages,
+                [
+                    {"role": "user", "content": f"Project context for '{self.project_name}':\n{notes}"},
+                    {"role": "assistant", "content": "Stored project context."},
+                ],
                 user_id=self._user_id,
-                metadata={"story": story.title, "revision_count": state.revision_count},
+                metadata={"project": self.project_name, "stories_shipped": len(state.deployment_log)},
             )
-            log.info(f"ProjectMemory: stored memories for '{story.title}'")
+            log.info(f"ProjectMemory: persisted project notes for '{self.project_name}'.")
         except Exception as e:
-            log.warning(f"ProjectMemory: store failed ({e})")
+            log.warning(f"ProjectMemory: persist failed ({e})")
 
     async def reset(self) -> None:
         if not self._enabled:

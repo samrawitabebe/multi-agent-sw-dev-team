@@ -10,7 +10,7 @@ GITHUB_MCP_IMAGE = os.getenv("GITHUB_MCP_IMAGE", "ghcr.io/github/github-mcp-serv
 
 TOOLSETS: dict[str, str] = {
     "developer": "repos,pull_requests",
-    "reviewer": "pull_requests",
+    "reviewer": "pull_requests,actions",
     "qa": "pull_requests,actions",
     "devops": "repos,pull_requests,actions",
 }

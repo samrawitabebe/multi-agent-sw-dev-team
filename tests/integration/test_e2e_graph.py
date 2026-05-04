@@ -340,8 +340,7 @@ async def test_e2e_qa_rejection_cycle() -> None:
 async def test_e2e_max_bug_fixes_triggers_hitl() -> None:
     """QA rejects max_bug_fixes (3) times in a row — Developer emits a
     HitlRequest on the third QA rejection and the workflow pauses at
-    HumanGate. Mirrors test_e2e_max_revisions_triggers_hitl but for the
-    post-merge bug-fix path rather than the pre-merge revision path."""
+    HumanGate. Mirrors the post-merge bug-fix cap path."""
     devops = StubDevOps()
     po = StubProductOwner(_one_story_backlog())
     manager = BacklogManager()
@@ -375,11 +374,7 @@ async def test_e2e_max_bug_fixes_triggers_hitl() -> None:
     assert "bug fix" in hitl_request.reason.lower(), (
         f"HitlRequest.reason should reference bug fixes, got: {hitl_request.reason!r}"
     )
-    # story call + 2 completed bugfix attempts; 3rd bugfix hit max and returned early.
-    # Each bugfix entry comes from StubDeveloper.fix_qa_bug appending ("review", "qa").
     assert developer.calls == [("story", ""), ("review", "qa"), ("review", "qa")], f"Got {developer.calls!r}"
-    # Reviewer approved all 3 patches (story + 2 bugfix attempts) before each one
-    # reached QA; the 3rd bugfix never made it to reviewer because Developer escalated.
     assert reviewer.calls == 3
     assert qa.calls == 3
     assert devops.deploys == 0

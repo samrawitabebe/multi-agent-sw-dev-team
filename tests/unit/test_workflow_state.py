@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from models import UserStory, WorkflowState
-from utils.state import WORKFLOW_STATE, get_workflow_state, set_workflow_state
+from utils.state import WORKFLOW_STATE, WorkflowStateCorrupted, get_workflow_state, set_workflow_state
 
 
 def _ctx(raw_state=None):
@@ -57,9 +57,15 @@ def test_set_and_get_roundtrip():
 
 
 @pytest.mark.unit
-def test_get_state_returns_fresh_on_exception(caplog):
+def test_get_state_raises_on_corrupt_state():
+    ctx = _ctx(raw_state={"revision_count": "not-an-int"})
+    with pytest.raises(WorkflowStateCorrupted):
+        get_workflow_state(ctx)
+
+
+@pytest.mark.unit
+def test_get_state_propagates_storage_errors():
     ctx = MagicMock()
-    ctx.get_state.side_effect = RuntimeError("corrupt storage")
-    state = get_workflow_state(ctx)
-    assert isinstance(state, WorkflowState)
-    assert "Failed to deserialize" in caplog.text
+    ctx.get_state.side_effect = RuntimeError("storage offline")
+    with pytest.raises(RuntimeError, match="storage offline"):
+        get_workflow_state(ctx)

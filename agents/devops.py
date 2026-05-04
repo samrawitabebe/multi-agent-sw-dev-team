@@ -5,10 +5,10 @@ from agent_framework import WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 
 from agents.base import SdlcExecutor
-from config import GITHUB_OWNER, repo
-from github_repository import GithubRepository
+from config import GITHUB_OWNER, GITHUB_TOKEN, repo
+from github_repository import GithubRepository, clone_repo
 from memory.project import ProjectMemory
-from models import DeploymentRecord, DeploymentStatus, QAFeedback, WorkflowState
+from models import DeploymentStatus, QAFeedback, WorkflowState
 from sandbox.executor import _docker_available, _run, _write_tree
 from sandbox.models import ExecutionPlan
 from sandbox.profiles import detect_profile, plan_from_profile
@@ -94,10 +94,20 @@ class DevOps(SdlcExecutor):
         else:
             status = await self._deploy_local_image(state)
 
-        if status.status == "SUCCESS":
-            await self._memory.store(state)
+        if status.status == "SUCCESS" and self._client is not None:
+            tree = await self._read_final_tree()
+            await self._memory.save_project_notes(self._client, state, tree)
 
         await ctx.send_message(status)
+
+    async def _read_final_tree(self) -> dict[str, str]:
+        if self._repo_name and GITHUB_TOKEN:
+            try:
+                return await clone_repo(GITHUB_OWNER, self._repo_name, GITHUB_TOKEN)
+            except Exception as e:
+                log.warning(f"DevOps: could not clone repo for project notes ({e}).")
+                return {}
+        return repo.read_main_tree() or {}
 
     async def _deploy_local_image(self, state: WorkflowState) -> DeploymentStatus:
         tree = repo.read_main_tree()
@@ -159,20 +169,9 @@ class DevOps(SdlcExecutor):
         return DeploymentStatus(environment="local", status="SUCCESS", details=details)
 
     def _render_image_report(self, state: WorkflowState, tag: str, tar_path: Path, plan: ExecutionPlan) -> str:
-        log_for_image = list(state.deployment_log)
-        if state.current_story:
-            log_for_image.append(
-                DeploymentRecord(
-                    story_title=state.current_story.title,
-                    story_description=state.current_story.description,
-                    acceptance_criteria=list(state.current_story.acceptance_criteria),
-                    status="SUCCESS",
-                    details="Built into this image.",
-                )
-            )
         return render_report(
             project_name=self._memory.project_name,
-            log=log_for_image,
+            log=state.deployment_log,
             image_tag=tag,
             tar_path=tar_path,
             port=plan.port,
@@ -186,12 +185,10 @@ class DevOps(SdlcExecutor):
         return f"FROM {plan.docker_image}\nWORKDIR /app\nCOPY . .\nRUN {install}\nEXPOSE {plan.port}\nCMD {cmd}\n"
 
     async def _deploy_integrated(self) -> DeploymentStatus:
-        """Trigger deploy.yml, wait for completion, download the docker-image
-        artifact locally. Pure Python — no LLM in the loop."""
         if not self._github:
             return DeploymentStatus(environment="github", status="FAILED", details="No repo configured.")
 
-        tar_path = DEPLOY_OUTPUT_DIR / f"{self._repo_name}.tar"
+        tar_path = DEPLOY_OUTPUT_DIR / f"{slug(self._memory.project_name)}.tar"
         log.info(f"DevOps: triggering deploy.yml on {GITHUB_OWNER}/{self._repo_name}...")
 
         async with self._github as gh:

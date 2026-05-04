@@ -10,6 +10,7 @@ from models import (
     HitlDecision,
     HitlOption,
     HitlRequest,
+    QAFeedback,
     UserStory,
 )
 from sandbox.profiles import detect_profile, plan_from_profile
@@ -26,14 +27,27 @@ class BacklogManager(Executor):
     @handler
     async def process_next(
         self,
-        incoming: Backlog | DeploymentStatus,
-        ctx: WorkflowContext[UserStory | DeploymentStatus | HitlRequest],
+        incoming: Backlog | DeploymentStatus | QAFeedback,
+        ctx: WorkflowContext[UserStory | DeploymentStatus | QAFeedback | HitlRequest],
     ) -> None:
         state = get_workflow_state(ctx)
 
         if isinstance(incoming, Backlog):
             log.info(f"Backlog received: {len(incoming.stories)} stories.")
             state.pending_stories = list(incoming.stories)
+
+        if isinstance(incoming, QAFeedback):
+            if state.current_story:
+                state.deployment_log.append(
+                    DeploymentRecord(
+                        story_title=state.current_story.title,
+                        story_description=state.current_story.description,
+                        acceptance_criteria=list(state.current_story.acceptance_criteria),
+                        status="SUCCESS",
+                        details=incoming.feedback,
+                    )
+                )
+            self._reset_per_story(state)
 
         if isinstance(incoming, DeploymentStatus):
             if state.current_story:
@@ -46,21 +60,34 @@ class BacklogManager(Executor):
                         details=incoming.details,
                     )
                 )
-            if incoming.status == "SKIPPED":
-                log.warning(f"Story skipped: {incoming.details}")
-            elif incoming.status == "FAILED":
-                log.error(f"Deployment failed: {incoming.details}")
-            elif incoming.status == "ABORTED":
+                if incoming.status == "SKIPPED":
+                    log.warning(f"Story skipped: {incoming.details}")
+                elif incoming.status == "FAILED":
+                    log.error(f"Story failed: {incoming.details}")
+                elif incoming.status == "ABORTED":
+                    set_workflow_state(ctx, state)
+                    await ctx.send_message(incoming)
+                    return
+                self._reset_per_story(state)
+            else:
                 set_workflow_state(ctx, state)
-                await ctx.send_message(incoming)
+                if incoming.status == "SUCCESS":
+                    await ctx.send_message(
+                        DeploymentStatus(
+                            environment=incoming.environment,
+                            status="COMPLETE",
+                            details=incoming.details,
+                        )
+                    )
+                else:
+                    await ctx.send_message(
+                        DeploymentStatus(
+                            environment=incoming.environment,
+                            status="ABORTED",
+                            details=f"Final deploy {incoming.status}: {incoming.details}",
+                        )
+                    )
                 return
-            state.revision_count = 0
-            state.bug_fix_count = 0
-            state.artifact = None
-            state.current_story = None
-            state.human_guidance = None
-            state.pending_reviewer_feedback = None
-            state.qa_feedback_history = []
 
         if not state.pending_stories:
             log.info("No more stories in backlog — requesting final delivery approval.")
@@ -76,7 +103,7 @@ class BacklogManager(Executor):
                         "Failed": str(sum(1 for r in state.deployment_log if r.status == "FAILED")),
                     },
                     options=[
-                        HitlOption(label=HitlLabel.PROCEED, description="Finalize and write the deployment report"),
+                        HitlOption(label=HitlLabel.PROCEED, description="Build and ship the final image"),
                         HitlOption(label=HitlLabel.ABORT, description="Abort without finalizing delivery"),
                     ],
                 )
@@ -85,18 +112,15 @@ class BacklogManager(Executor):
 
         current_story = state.pending_stories.pop(0)
         state.current_story = current_story
-
         set_workflow_state(ctx, state)
-
         log.info(f"Starting work on: {current_story.title}")
-
         await ctx.send_message(current_story)
 
     @handler
     async def finalize_delivery(
         self,
         decision: HitlDecision,
-        ctx: WorkflowContext[DeploymentStatus],
+        ctx: WorkflowContext[DeploymentStatus | QAFeedback],
     ) -> None:
         if decision.label == HitlLabel.ABORT:
             log.warning("BacklogManager: final delivery aborted by human.")
@@ -108,14 +132,18 @@ class BacklogManager(Executor):
                 )
             )
             return
-        log.info("BacklogManager: final delivery approved by human.")
-        await ctx.send_message(
-            DeploymentStatus(
-                environment="local",
-                status="COMPLETE",
-                details="Final delivery approved by human.",
-            )
-        )
+        log.info("BacklogManager: final delivery approved — triggering DevOps deploy.")
+        await ctx.send_message(QAFeedback(is_approved=True, feedback="Final delivery approved by human."))
+
+    @staticmethod
+    def _reset_per_story(state) -> None:
+        state.revision_count = 0
+        state.bug_fix_count = 0
+        state.artifact = None
+        state.current_story = None
+        state.human_guidance = None
+        state.pending_reviewer_feedback = None
+        state.qa_feedback_history = []
 
 
 class End(Executor):

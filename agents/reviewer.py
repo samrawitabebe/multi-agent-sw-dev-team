@@ -4,6 +4,7 @@ from pydantic import ValidationError
 
 from agents.base import SdlcExecutor
 from config import GITHUB_OWNER, repo
+from github_repository import GithubRepository
 from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
 from models import (
@@ -21,6 +22,8 @@ from utils.logging import log
 from utils.prompts import get_prompt
 from utils.state import get_workflow_state, set_workflow_state
 
+CI_WORKFLOW_FILE = "ci.yml"
+
 
 class Reviewer(SdlcExecutor, HitlMixin):
     def __init__(
@@ -31,6 +34,7 @@ class Reviewer(SdlcExecutor, HitlMixin):
         id: str | None = None,
     ):
         self._repo_name = repo_name
+        self._github = GithubRepository(GITHUB_OWNER, repo_name, role="reviewer") if repo_name else None
         super().__init__(client=client, memory=memory, id=id)
 
     def _agent_name(self) -> str:
@@ -66,7 +70,7 @@ class Reviewer(SdlcExecutor, HitlMixin):
             },
         )
         response = await self.agent.run(prompt, options={"temperature": 0.1})
-        text = last_assistant_json(response)
+        text = last_assistant_json(response, required_keys=("is_approved", "feedback"))
         if not text:
             log.error("Reviewer: LLM produced no JSON ReviewerFeedback.")
             return None
@@ -77,12 +81,45 @@ class Reviewer(SdlcExecutor, HitlMixin):
             return None
 
     async def _run_integrated(self, story: UserStory, artifact: CodeIncrement) -> ReviewerFeedback | None:
-        """Multi-turn call with GitHub MCP tools. AgentSession preserves tool
-        call state across turns; the context manager closes the MCP connection."""
+        """Always do a code review. Always check CI. Combine both signals into
+        one ReviewerFeedback so the dev gets every issue in a single rejection
+        rather than fixing CI and code quality across separate revisions.
+        Merge happens here (orchestrator-side) only when both gates are green."""
         if not artifact.pr_number:
             log.error(f"Reviewer: integrated mode requires a PR number (got pr_url={artifact.pr_url!r}).")
             return None
+        if not artifact.branch:
+            log.error("Reviewer: integrated mode requires a branch on the artifact.")
+            return None
 
+        review = await self._review_code(story, artifact)
+        conclusion, run_id, run_url = await self._check_ci_status(artifact.branch)
+
+        if conclusion == "success" and review is not None and review.is_approved:
+            await self._merge_pr(artifact.pr_number)
+            return review
+
+        # Combine whatever rejection signals we have into one feedback paragraph.
+        parts: list[str] = []
+        if conclusion is None:
+            parts.append(
+                f"CI ({CI_WORKFLOW_FILE}) did not complete on branch '{artifact.branch}' within the "
+                "polling window. Cannot merge until tests run; investigate Actions and rerun."
+            )
+        elif conclusion != "success":
+            log.warning(f"Reviewer: CI red ({conclusion}) on '{artifact.branch}' — running LLM diagnosis.")
+            diagnosis = await self._diagnose_ci_failure(story, artifact, conclusion, run_id, run_url)
+            parts.append(f"CI failure:\n{diagnosis.feedback}")
+
+        if review is None:
+            parts.append("Code review: reviewer LLM produced no parseable output.")
+        elif not review.is_approved:
+            parts.append(f"Code review:\n{review.feedback}")
+
+        feedback = "\n\n".join(parts) if parts else "Reviewer rejected the PR."
+        return ReviewerFeedback(is_approved=False, feedback=feedback)
+
+    async def _review_code(self, story: UserStory, artifact: CodeIncrement) -> ReviewerFeedback | None:
         prompt = get_prompt(
             "reviewer-review-pr-prompt",
             variables={
@@ -97,15 +134,78 @@ class Reviewer(SdlcExecutor, HitlMixin):
         async with self.agent:
             response = await self.agent.run(prompt, session=AgentSession())
 
-        text = last_assistant_json(response)
+        text = last_assistant_json(response, required_keys=("is_approved", "feedback"))
         if not text:
-            log.error("Reviewer: LLM produced no JSON ReviewerFeedback in any assistant message.")
+            log.error("Reviewer: code-review LLM produced no JSON.")
             return None
         try:
             return ReviewerFeedback.model_validate_json(text)
         except ValidationError as e:
-            log.error(f"Reviewer: could not parse ReviewerFeedback: {e}")
+            log.error(f"Reviewer: could not parse code-review feedback: {e}")
             return None
+
+    async def _merge_pr(self, pr_number: int) -> None:
+        assert self._github is not None
+        try:
+            async with self._github as gh:
+                await gh.merge_pull_request(pr_number)
+            log.info(f"Reviewer: merged PR #{pr_number}.")
+        except Exception as e:
+            log.error(f"Reviewer: merge_pull_request failed: {e}")
+
+    async def _check_ci_status(self, branch: str | None) -> tuple[str | None, int | None, str]:
+        assert self._github is not None
+        log.info(f"Reviewer: waiting for {CI_WORKFLOW_FILE} on branch {branch!r}...")
+        async with self._github as gh:
+            conclusion, run_id = await gh.wait_for_pr_workflow_run(CI_WORKFLOW_FILE, branch or "")
+        run_url = f"https://github.com/{GITHUB_OWNER}/{self._repo_name}/actions/runs/{run_id}" if run_id else ""
+        return conclusion, run_id, run_url
+
+    async def _diagnose_ci_failure(
+        self,
+        story: UserStory,
+        artifact: CodeIncrement,
+        conclusion: str,
+        run_id: int | None,
+        run_url: str,
+    ) -> ReviewerFeedback:
+        """Hand the failed-CI investigation to the reviewer LLM with its MCP
+        tools. The prompt instructs the LLM to call list_workflow_jobs +
+        get_job_logs as needed and return a single actionable feedback
+        paragraph."""
+        prompt = get_prompt(
+            "reviewer-diagnose-ci-failure",
+            variables={
+                "owner": GITHUB_OWNER,
+                "repo_name": self._repo_name,
+                "title": story.title,
+                "description": story.description,
+                "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
+                "patch_manifest": build_patch_context(artifact, manifest_only=True),
+                "conclusion": conclusion,
+                "run_id": str(run_id) if run_id is not None else "(unknown)",
+                "run_url": run_url,
+            },
+        )
+        async with self.agent:
+            response = await self.agent.run(prompt, session=AgentSession())
+
+        text = last_assistant_json(response, required_keys=("is_approved", "feedback"))
+        if not text:
+            return ReviewerFeedback(
+                is_approved=False,
+                feedback=f"CI failed ('{conclusion}') and diagnosis produced no JSON. Logs: {run_url}",
+            )
+        try:
+            parsed = ReviewerFeedback.model_validate_json(text)
+        except ValidationError as e:
+            log.error(f"Reviewer: could not parse CI diagnosis ReviewerFeedback: {e}")
+            return ReviewerFeedback(
+                is_approved=False,
+                feedback=f"CI failed ('{conclusion}'). Diagnosis parse error: {e}. Logs: {run_url}",
+            )
+        # CI red is the merge gate — never approve regardless of LLM output.
+        return ReviewerFeedback(is_approved=False, feedback=parsed.feedback)
 
     @handler
     async def review_code(

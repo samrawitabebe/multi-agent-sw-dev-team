@@ -35,6 +35,7 @@ from main import build_sdlc_workflow
 from memory import ProjectMemory
 from sandbox.executor import _docker_available
 from tests.llm._e2e_drive import drive_workflow
+from utils.text import slug
 
 
 def _build_integrated_workflow(project_name: str, repo_name: str):
@@ -68,6 +69,25 @@ def _build_integrated_workflow(project_name: str, repo_name: str):
     )
 
 
+def _assert_skips_and_deploys(stats) -> None:
+    assert not stats.aborted, f"Workflow aborted unexpectedly. Errors: {stats.errors}"
+    assert stats.successful_deploys >= 1, (
+        f"Expected at least one SUCCESS deployment; got "
+        f"{stats.successful_deploys} success / {stats.failed_deploys} failed / "
+        f"{stats.skipped_stories} skipped. HITL: {stats.hitl_choices}. "
+        f"Errors: {stats.errors}"
+    )
+
+
+def _assert_artifacts_present(project_name: str) -> None:
+    project_slug = slug(project_name)
+    expected_tar = DEPLOY_OUTPUT_DIR / f"{project_slug}.tar"
+    expected_report = DEPLOY_OUTPUT_DIR / f"{project_slug}-REPORT.md"
+    assert expected_tar.exists(), f"Deploy artifact not found at {expected_tar}."
+    assert expected_tar.stat().st_size > 0, f"Deploy artifact at {expected_tar} is empty."
+    assert expected_report.exists(), f"Deployment report not found at {expected_report}."
+
+
 @pytest.mark.llm
 @pytest.mark.asyncio
 async def test_e2e_integrated_t1_greeting_api() -> None:
@@ -84,14 +104,30 @@ async def test_e2e_integrated_t1_greeting_api() -> None:
     workflow = _build_integrated_workflow(project_name=project_name, repo_name=repo_name)
     stats = await drive_workflow(workflow, kickoff_goal=goal)
 
-    assert not stats.aborted, f"Workflow aborted unexpectedly. Errors: {stats.errors}"
-    assert stats.successful_deploys >= 1, (
-        f"Expected at least one SUCCESS deployment; got "
-        f"{stats.successful_deploys} success / {stats.failed_deploys} failed / "
-        f"{stats.skipped_stories} skipped. HITL: {stats.hitl_choices}. "
-        f"Errors: {stats.errors}"
-    )
+    _assert_skips_and_deploys(stats)
+    _assert_artifacts_present(project_name)
 
-    expected_tar = DEPLOY_OUTPUT_DIR / f"{repo_name}.tar"
-    assert expected_tar.exists(), f"Deploy artifact not found at {expected_tar}."
-    assert expected_tar.stat().st_size > 0, f"Deploy artifact at {expected_tar} is empty."
+
+@pytest.mark.llm
+@pytest.mark.asyncio
+async def test_e2e_integrated_t3_todo_api() -> None:
+    """Multi-story integrated run on a Todo CRUD goal. Exercises the full
+    pipeline across several stories: dev pushes PRs, CI runs per-PR, reviewer
+    waits for green CI before merging, QA tests merged main per story, and
+    DevOps deploys the final image. At least one story must end in a
+    successful deployment for the test to pass."""
+    if not GITHUB_TOKEN:
+        pytest.skip("GITHUB_TOKEN is required for integrated-mode tests.")
+    if not await _docker_available():
+        pytest.skip("Docker is required for the QA sandbox phase.")
+
+    suffix = uuid.uuid4().hex[:8]
+    project_name = f"e2e-integrated-t3-todo-{suffix}"
+    repo_name = f"sdlc-e2e-t3-{suffix}"
+    goal = "Create a simple Todo API with FastAPI. Support create, list, get, update, and delete."
+
+    workflow = _build_integrated_workflow(project_name=project_name, repo_name=repo_name)
+    stats = await drive_workflow(workflow, kickoff_goal=goal)
+
+    _assert_skips_and_deploys(stats)
+    _assert_artifacts_present(project_name)
