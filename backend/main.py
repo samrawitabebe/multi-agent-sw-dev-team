@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncGenerator, Awaitable, Callable
 
 from agent_framework import Case, Default, Executor, FileCheckpointStorage, WorkflowBuilder
 
@@ -10,6 +11,8 @@ from memory import ProjectMemory
 from models import DeploymentStatus, HitlDecision, HitlRequest, QAFeedback, ReviewerFeedback
 from tracing import setup_observability, workflow_run_span
 from utils import log
+
+HitlResolver = Callable[[HitlRequest], Awaitable[HitlDecision]]
 
 
 def build_sdlc_workflow(
@@ -123,9 +126,7 @@ def _format_event_data(data: object) -> str:
     return text
 
 
-async def run_sdlc_workflow(requirement: str, project_name: str):
-    setup_observability()
-
+def _build_default_workflow(project_name: str):
     repo_name = project_name if SDLC_MODE == "integrated" else None
     if repo_name:
         log.info(f"Integrated mode — DevOps will configure '{repo_name}'.")
@@ -134,7 +135,6 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
 
     client = openai_client()
     developer_client = openai_client(model=CODER_MODEL)
-
     memory = ProjectMemory(project_name=project_name)
 
     product_owner = ProductOwner(client=client, memory=memory)
@@ -150,7 +150,7 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     checkpoint_storage = FileCheckpointStorage(str(CHECKPOINT_DIR))
 
-    workflow = build_sdlc_workflow(
+    return build_sdlc_workflow(
         devops=devops,
         product_owner=product_owner,
         manager=manager,
@@ -162,34 +162,52 @@ async def run_sdlc_workflow(requirement: str, project_name: str):
         checkpoint_storage=checkpoint_storage,
     )
 
+
+async def stream_sdlc_workflow(
+    requirement: str,
+    project_name: str,
+    *,
+    hitl_resolver: HitlResolver = terminal_hitl_prompt,
+) -> AsyncGenerator:
+    setup_observability()
+    workflow = _build_default_workflow(project_name)
     log.info(f"Starting SDLC workflow for: '{requirement}' (project: '{project_name}')")
 
-    async def process_events(stream) -> dict:
-        responses = {}
+    pending: dict = {}
+
+    async def drive(stream):
         async for event in stream:
-            if event.type == "executor_started":
-                log.info(f"▶  {event.executor_id}")
-            elif event.type == "executor_completed":
-                log.info(f"✓  {event.executor_id} → {_format_event_data(event.data)}")
-            elif event.type == "request_info":
-                decision = await terminal_hitl_prompt(event.data)
-                responses[event.request_id] = decision
-            elif event.type == "error":
-                log.error(f"✗  {event.executor_id}: {event.error}")
-            elif event.type == "tool_call":
-                log.info(f"   🔧 {event.tool_name}({_summarise_tool_args(event.arguments)})")
-            elif event.type == "tool_result":
-                log.info(f"   ↩  {event.tool_name}: {str(event.result)[:120]}")
-        return responses
+            yield event
+            if event.type == "request_info":
+                pending[event.request_id] = await hitl_resolver(event.data)
 
     with workflow_run_span():
         try:
-            pending = await process_events(workflow.run(requirement, stream=True))
+            async for ev in drive(workflow.run(requirement, stream=True)):
+                yield ev
             while pending:
-                pending = await process_events(workflow.run(stream=True, responses=pending))
+                responses, pending_now = dict(pending), pending
+                pending_now.clear()
+                async for ev in drive(workflow.run(stream=True, responses=responses)):
+                    yield ev
             log.info("Workflow complete.")
         except Exception as e:
             log.error(f"Workflow failed: {e}", exc_info=True)
+            raise
+
+
+async def run_sdlc_workflow(requirement: str, project_name: str) -> None:
+    async for event in stream_sdlc_workflow(requirement, project_name):
+        if event.type == "executor_started":
+            log.info(f"▶  {event.executor_id}")
+        elif event.type == "executor_completed":
+            log.info(f"✓  {event.executor_id} → {_format_event_data(event.data)}")
+        elif event.type == "error":
+            log.error(f"✗  {event.executor_id}: {event.error}")
+        elif event.type == "tool_call":
+            log.info(f"   🔧 {event.tool_name}({_summarise_tool_args(event.arguments)})")
+        elif event.type == "tool_result":
+            log.info(f"   ↩  {event.tool_name}: {str(event.result)[:120]}")
 
 
 if __name__ == "__main__":

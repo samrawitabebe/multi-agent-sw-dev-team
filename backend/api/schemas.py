@@ -1,0 +1,24 @@
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class StartRunRequest(BaseModel):
+    project_name: str = Field(min_length=1)
+    requirement: str = Field(min_length=1)
+
+
+class StartRunResponse(BaseModel):
+    run_id: str
+
+
+class HitlSubmission(BaseModel):
+    request_id: str
+    label: str
+    choice: int
+    guidance: str | None = None
+
+
+class EventEnvelope(BaseModel):
+    type: str
+    payload: dict[str, Any] = Field(default_factory=dict)

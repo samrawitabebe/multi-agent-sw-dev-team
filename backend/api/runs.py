@@ -1,0 +1,104 @@
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+
+from main import stream_sdlc_workflow
+from models import HitlDecision, HitlRequest
+from utils.logging import log
+
+
+@dataclass
+class Run:
+    id: str
+    project_name: str
+    requirement: str
+    queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    pending_hitl: dict[str, asyncio.Future] = field(default_factory=dict)
+    task: asyncio.Task | None = None
+    finished: bool = False
+
+
+_runs: dict[str, Run] = {}
+
+
+def get(run_id: str) -> Run | None:
+    return _runs.get(run_id)
+
+
+def start(project_name: str, requirement: str) -> Run:
+    run_id = uuid.uuid4().hex[:12]
+    run = Run(id=run_id, project_name=project_name, requirement=requirement)
+    _runs[run_id] = run
+    run.task = asyncio.create_task(_drive_run(run))
+    return run
+
+
+async def submit_hitl(run: Run, request_id: str, decision: HitlDecision) -> bool:
+    fut = run.pending_hitl.pop(request_id, None)
+    if fut is None or fut.done():
+        return False
+    fut.set_result(decision)
+    return True
+
+
+async def subscribe(run: Run) -> AsyncIterator[dict]:
+    """Pull events off the run's queue. Each call gets an independent view —
+    we replay the queue's full backlog by pulling until `_done` sentinel."""
+    while True:
+        event = await run.queue.get()
+        if event is None:
+            return
+        yield event
+
+
+async def _drive_run(run: Run) -> None:
+    async def resolver(req: HitlRequest) -> HitlDecision:
+        request_id = uuid.uuid4().hex[:12]
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        run.pending_hitl[request_id] = fut
+        await run.queue.put(
+            {
+                "type": "hitl_request",
+                "request_id": request_id,
+                "agent": req.agent,
+                "return_to": req.return_to,
+                "reason": req.reason,
+                "context": req.context,
+                "options": [opt.model_dump() for opt in req.options],
+                "guidance_prompt": req.guidance_prompt,
+            }
+        )
+        decision = await fut
+        return decision
+
+    try:
+        async for event in stream_sdlc_workflow(run.requirement, run.project_name, hitl_resolver=resolver):
+            await run.queue.put(_serialise_event(event))
+        await run.queue.put({"type": "done"})
+    except Exception as e:
+        log.error(f"Run {run.id} failed: {e}", exc_info=True)
+        await run.queue.put({"type": "error", "message": str(e)})
+    finally:
+        run.finished = True
+        await run.queue.put(None)
+
+
+def _serialise_event(event) -> dict:
+    base: dict = {"type": event.type, "executor_id": getattr(event, "executor_id", None)}
+    if event.type == "executor_completed":
+        base["data"] = _format_data(getattr(event, "data", None))
+    elif event.type == "tool_call":
+        base["tool_name"] = getattr(event, "tool_name", None)
+        base["arguments"] = getattr(event, "arguments", None)
+    elif event.type == "tool_result":
+        base["tool_name"] = getattr(event, "tool_name", None)
+        base["result"] = str(getattr(event, "result", ""))[:500]
+    elif event.type == "error":
+        base["error"] = str(getattr(event, "error", ""))
+    return base
+
+
+def _format_data(data: object) -> str:
+    text = repr(data)
+    return text if len(text) <= 200 else text[:197] + "..."
