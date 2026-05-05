@@ -219,10 +219,20 @@ class Reviewer(SdlcExecutor, HitlMixin):
             await ctx.send_message(ReviewerFeedback(is_approved=False, feedback="Missing requirement context."))
             return
 
-        if self._repo_name:
-            result = await self._run_integrated(state.current_story, code)
-        else:
-            result = await self._run_local(state.current_story, code)
+        try:
+            if self._repo_name:
+                result = await self._run_integrated(state.current_story, code)
+            else:
+                result = await self._run_local(state.current_story, code)
+        except Exception as e:
+            await self._emit_failure_hitl(
+                ctx,
+                agent_name="Reviewer",
+                return_to="Reviewer",
+                story_title=state.current_story.title,
+                exc=e,
+            )
+            return
 
         if result is None:
             log.error("Reviewer: LLM produced no parseable output.")
@@ -280,7 +290,7 @@ class Reviewer(SdlcExecutor, HitlMixin):
 
     @handler
     async def handle_hitl_decision(
-        self, decision: HitlDecision, ctx: WorkflowContext[ReviewerFeedback | DeploymentStatus]
+        self, decision: HitlDecision, ctx: WorkflowContext[ReviewerFeedback | DeploymentStatus | HitlRequest]
     ) -> None:
         state = get_workflow_state(ctx)
         story_title = state.current_story.title if state.current_story else "(unknown)"
@@ -290,6 +300,11 @@ class Reviewer(SdlcExecutor, HitlMixin):
         set_workflow_state(ctx, state)
 
         if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="Reviewer"):
+            return
+
+        if decision.label == HitlLabel.RETRY and state.artifact:
+            log.info("Reviewer: retrying review on operator request.")
+            await self.review_code(state.artifact, ctx)
             return
 
         if decision.label == HitlLabel.OVERRIDE:

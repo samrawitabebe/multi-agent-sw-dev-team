@@ -6,8 +6,9 @@ from agent_framework.openai import OpenAIChatCompletionClient
 
 from agents.base import SdlcExecutor
 from config import DEPLOY_DIR, GITHUB_OWNER, GITHUB_TOKEN, repo
+from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
-from models import DeploymentStatus, QAFeedback, WorkflowState
+from models import DeploymentStatus, HitlDecision, HitlRequest, QAFeedback, WorkflowState
 from prompts import get_prompt
 from repos.github import GithubRepository, clone_repo
 from sandbox.executor import _docker_available, _run, _write_tree
@@ -25,7 +26,7 @@ DOCKER_BUILD_TIMEOUT = 240
 DOCKER_SAVE_TIMEOUT = 60
 
 
-class DevOps(SdlcExecutor):
+class DevOps(SdlcExecutor, HitlMixin):
     def __init__(
         self,
         memory: ProjectMemory,
@@ -85,9 +86,25 @@ class DevOps(SdlcExecutor):
     async def deploy(
         self,
         review: QAFeedback,
-        ctx: WorkflowContext[DeploymentStatus],
+        ctx: WorkflowContext[DeploymentStatus | HitlRequest],
     ) -> None:
         state = get_workflow_state(ctx)
+        try:
+            await self._run_deploy(state, ctx)
+        except Exception as e:
+            await self._emit_failure_hitl(
+                ctx,
+                agent_name="DevOps",
+                return_to="DevOps",
+                story_title="(final delivery)",
+                exc=e,
+            )
+
+    async def _run_deploy(
+        self,
+        state: WorkflowState,
+        ctx: WorkflowContext[DeploymentStatus | HitlRequest],
+    ) -> None:
         if self._repo_name:
             status = await self._deploy_integrated()
         else:
@@ -95,9 +112,39 @@ class DevOps(SdlcExecutor):
 
         if status.status == "SUCCESS" and self._client is not None:
             tree = await self._read_final_tree()
-            await self._memory.save_project_notes(self._client, state, tree)
+            try:
+                await self._memory.save_project_notes(self._client, state, tree)
+            except Exception as e:
+                # Memory persistence is optional — log and continue.
+                log.warning(f"DevOps: project-notes persistence failed ({e}).")
 
         await ctx.send_message(status)
+
+    @handler
+    async def handle_hitl_decision(
+        self,
+        decision: HitlDecision,
+        ctx: WorkflowContext[DeploymentStatus | HitlRequest],
+    ) -> None:
+        if await self._handle_terminal_hitl(decision, ctx, story_title="(final delivery)", gate_name="DevOps"):
+            return
+        if decision.label == HitlLabel.RETRY:
+            log.info("DevOps: retrying deploy on operator request.")
+            state = get_workflow_state(ctx)
+            try:
+                await self._run_deploy(state, ctx)
+            except Exception as e:
+                await self._emit_failure_hitl(
+                    ctx,
+                    agent_name="DevOps",
+                    return_to="DevOps",
+                    story_title="(final delivery)",
+                    exc=e,
+                )
+            return
+        await ctx.send_message(
+            DeploymentStatus(environment="local", status="ABORTED", details="DevOps HITL fall-through.")
+        )
 
     async def _read_final_tree(self) -> dict[str, str]:
         if self._repo_name and GITHUB_TOKEN:

@@ -4,8 +4,13 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from agents.base import SdlcExecutor
 from agents.sandbox_planner import SandboxPlanner
 from config import GITHUB_OWNER, GITHUB_TOKEN, repo
+from hitl.labels import HitlLabel, HitlMixin
 from models import (
+    DeploymentStatus,
     ExecutionResult,
+    HitlDecision,
+    HitlOption,
+    HitlRequest,
     QAFeedback,
     ReviewerFeedback,
     WorkflowState,
@@ -18,7 +23,7 @@ from utils.logging import log
 from utils.state import get_workflow_state, set_workflow_state
 
 
-class QAEngineer(SdlcExecutor):
+class QAEngineer(SdlcExecutor, HitlMixin):
     def __init__(
         self,
         client: OpenAIChatCompletionClient,
@@ -91,12 +96,9 @@ class QAEngineer(SdlcExecutor):
             return None
         return tree
 
-    @handler
-    async def verify_tests(
-        self,
-        review: ReviewerFeedback,
-        ctx: WorkflowContext[QAFeedback],
-    ) -> None:
+    async def _run_verify(self, ctx: WorkflowContext[QAFeedback | DeploymentStatus | HitlRequest]) -> None:
+        """The actual verification logic, callable both from the main handler
+        and from the Retry branch of the HITL handler."""
         state = get_workflow_state(ctx)
         if not state.current_story:
             log.error("QA: no current story in state.")
@@ -144,3 +146,50 @@ class QAEngineer(SdlcExecutor):
             state.qa_feedback_history.append(verdict.feedback)
             set_workflow_state(ctx, state)
         await ctx.send_message(verdict)
+
+    @handler
+    async def verify_tests(
+        self,
+        review: ReviewerFeedback,
+        ctx: WorkflowContext[QAFeedback | DeploymentStatus | HitlRequest],
+    ) -> None:
+        state = get_workflow_state(ctx)
+        story_title = state.current_story.title if state.current_story else "(unknown)"
+        try:
+            await self._run_verify(ctx)
+        except Exception as e:
+            await self._emit_failure_hitl(
+                ctx,
+                agent_name="QAEngineer",
+                return_to="QAEngineer",
+                story_title=story_title,
+                exc=e,
+                extra_options=[
+                    HitlOption(label=HitlLabel.OVERRIDE, description="Force-approve and proceed to deploy"),
+                ],
+            )
+
+    @handler
+    async def handle_hitl_decision(
+        self,
+        decision: HitlDecision,
+        ctx: WorkflowContext[QAFeedback | DeploymentStatus | HitlRequest],
+    ) -> None:
+        state = get_workflow_state(ctx)
+        story_title = state.current_story.title if state.current_story else "(unknown)"
+
+        if await self._handle_terminal_hitl(decision, ctx, story_title=story_title, gate_name="QAEngineer"):
+            return
+
+        if decision.label == HitlLabel.RETRY:
+            log.info("QA: retrying verification on operator request.")
+            await self._run_verify(ctx)
+            return
+
+        if decision.label == HitlLabel.OVERRIDE:
+            log.info("QA: human override — force-approving the story.")
+            await ctx.send_message(QAFeedback(is_approved=True, feedback="Human override after QA failure."))
+            return
+
+        # Default: forward as a non-approved verdict so the developer can react.
+        await ctx.send_message(QAFeedback(is_approved=False, feedback="QA failure handled by operator."))

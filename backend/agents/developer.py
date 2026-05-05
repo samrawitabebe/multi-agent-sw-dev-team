@@ -276,25 +276,14 @@ class Developer(SdlcExecutor, HitlMixin):
 
     async def _emit_failure_hitl(self, ctx: WorkflowContext[Any, Any], state: WorkflowState, exc: Exception) -> None:
         story_title = state.current_story.title if state.current_story else "(unknown)"
-        log.error(f"Developer: failure on '{story_title}' — {type(exc).__name__}: {exc}")
-        await ctx.send_message(
-            HitlRequest(
-                return_to="Developer",
-                agent="Developer",
-                reason=f"Developer failed to produce code for '{story_title}': {type(exc).__name__}.",
-                context={
-                    "Story": story_title,
-                    "Error type": type(exc).__name__,
-                    "Error message": str(exc)[:500],
-                },
-                options=[
-                    HitlOption(label=HitlLabel.RETRY, description="Retry the same story"),
-                    HitlOption(label=HitlLabel.GUIDANCE, description="Provide guidance and retry"),
-                    HitlOption(label=HitlLabel.SKIP, description="Skip this story and move on"),
-                    HitlOption(label=HitlLabel.ABORT, description="Stop the workflow"),
-                ],
-                guidance_prompt="Enter guidance for the developer",
-            )
+        await super()._emit_failure_hitl(
+            ctx,
+            agent_name="Developer",
+            return_to="Developer",
+            story_title=story_title,
+            exc=exc,
+            extra_options=[HitlOption(label=HitlLabel.GUIDANCE, description="Provide guidance and retry")],
+            guidance_prompt="Enter guidance for the developer",
         )
 
     @handler

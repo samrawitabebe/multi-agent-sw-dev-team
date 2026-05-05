@@ -73,7 +73,13 @@ def build_sdlc_workflow(
     builder.add_switch_case_edge_group(
         qa,
         [
-            Case(condition=lambda res: isinstance(res, QAFeedback) and res.is_approved, target=manager),
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
+            Case(
+                condition=lambda res: (
+                    isinstance(res, DeploymentStatus) or (isinstance(res, QAFeedback) and res.is_approved)
+                ),
+                target=manager,
+            ),
             Default(target=developer),
         ],
     )
@@ -81,6 +87,7 @@ def build_sdlc_workflow(
     builder.add_switch_case_edge_group(
         devops,
         [
+            Case(condition=lambda res: isinstance(res, HitlRequest), target=human_gate),
             Case(condition=lambda res: isinstance(res, str), target=product_owner),
             Default(target=manager),
         ],
@@ -104,6 +111,14 @@ def build_sdlc_workflow(
             Case(
                 condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "BacklogManager",
                 target=manager,
+            ),
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "QAEngineer",
+                target=qa,
+            ),
+            Case(
+                condition=lambda res: isinstance(res, HitlDecision) and res.return_to == "DevOps",
+                target=devops,
             ),
             Default(target=end),
         ],
