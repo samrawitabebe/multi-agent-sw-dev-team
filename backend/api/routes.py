@@ -99,13 +99,32 @@ async def resolve_hitl(run_id: str, body: HitlSubmission) -> dict:
 @router.get("/standards", response_model=StandardsResponse)
 async def get_standards(project: str | None = None) -> StandardsResponse:
     content, scope = standards_store.read(project)
-    return StandardsResponse(content=content, scope=scope, project=project)
+    # The project is "initialised" — and therefore locked — as soon as it has
+    # its own project-specific standards file. This is mem0-independent so
+    # the lock works in eval runs and offline environments too.
+    locked = bool(project) and scope == "project"
+    return StandardsResponse(content=content, scope=scope, project=project, locked=locked)
 
 
 @router.put("/standards", response_model=StandardsResponse)
 async def put_standards(body: StandardsBody, project: str | None = None) -> StandardsResponse:
+    if project:
+        _, existing_scope = standards_store.read(project)
+        if existing_scope == "project":
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Project constitution is locked once the project has been initialised. "
+                    "Start a new project to use different standards."
+                ),
+            )
     standards_store.write(project, body.content)
-    return StandardsResponse(content=body.content, scope="project" if project else "default", project=project)
+    return StandardsResponse(
+        content=body.content,
+        scope="project" if project else "default",
+        project=project,
+        locked=bool(project),
+    )
 
 
 @router.get("/projects")

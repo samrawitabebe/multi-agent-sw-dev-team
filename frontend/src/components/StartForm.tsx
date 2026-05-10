@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import { checkProject, fetchProjects, startRun, type Mode, type ProjectCheck } from "../api";
 
 type ProjectKind = "new" | "existing";
-type Props = { onStarted: (runId: string) => void };
+type Props = {
+  onStarted: (runId: string) => void;
+  onProjectChange?: (name: string | null) => void;
+};
 
-export function StartForm({ onStarted }: Props) {
+export function StartForm({ onStarted, onProjectChange }: Props) {
   const [kind, setKind] = useState<ProjectKind>("new");
   const [mode, setMode] = useState<Mode>("local");
   const [projectName, setProjectName] = useState("");
@@ -24,6 +27,7 @@ export function StartForm({ onStarted }: Props) {
 
   useEffect(() => {
     const name = projectName.trim();
+    onProjectChange?.(name || null);
     if (!name) {
       setCheck(null);
       return;
@@ -42,7 +46,7 @@ export function StartForm({ onStarted }: Props) {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [projectName, mode]);
+  }, [projectName, mode, onProjectChange]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

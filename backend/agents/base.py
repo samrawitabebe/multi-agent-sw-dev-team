@@ -50,9 +50,11 @@ class SdlcAgent(ABC):
         return self._agent
 
     def _build_agent(self) -> Agent:
+        instructions = self._instructions()
+        instructions = self._maybe_append_constitution(instructions)
         kwargs: dict[str, Any] = dict(
             name=self._agent_name(),
-            instructions=self._instructions(),
+            instructions=instructions,
             client=self._client,
         )
         providers = self._memory.providers_for(self._agent_name()) if self._memory else []
@@ -62,6 +64,37 @@ class SdlcAgent(ABC):
         if tools:
             kwargs["tools"] = tools
         return Agent(**kwargs)
+
+    def _maybe_append_constitution(self, instructions: str) -> str:
+        """The constitution is supplied to agents in one of two ways:
+
+        - For a *new* project (or when memory is disabled), the constitution
+          is appended to the agent's system prompt at construction time. The
+          agent has the rules in instructions because the memory layer has
+          nothing to inject yet.
+        - For an *existing* project (memory enabled and the constitution is
+          already stored for this project), the `ProjectMemoryProvider`
+          injects it per call from memory; the system prompt does not
+          duplicate it.
+
+        The workflow sets `memory.has_constitution` at run start, so the
+        decision is made once per workflow run.
+        """
+        if not self._load_standards:
+            return instructions
+        memory_will_inject = self._memory is not None and self._memory.enabled and self._memory.has_constitution
+        if memory_will_inject:
+            return instructions
+        constitution = self._standards
+        if not constitution:
+            return instructions
+        return (
+            f"{instructions}\n\n"
+            "PROJECT CONSTITUTION (binding for this project):\n"
+            "====================\n"
+            f"{constitution}\n"
+            "===================="
+        )
 
     def _parse(self, value: object, model_cls: type[T]) -> T | None:
         if value is None:

@@ -6,16 +6,21 @@ import { StartForm } from "./components/StartForm";
 
 export default function App() {
   const [runId, setRunId] = useState<string | null>(null);
-  const [activeProject, setActiveProject] = useState<string | null>(null);
+  const [runActiveProject, setRunActiveProject] = useState<string | null>(null);
+  const [formProject, setFormProject] = useState<string | null>(null);
   const [standardsOpen, setStandardsOpen] = useState(false);
 
   useEffect(() => {
     if (!runId) {
-      setActiveProject(null);
+      setRunActiveProject(null);
       return;
     }
-    fetchRun(runId).then((r) => setActiveProject(r.project_name)).catch(console.error);
+    fetchRun(runId).then((r) => setRunActiveProject(r.project_name)).catch(console.error);
   }, [runId]);
+
+  // Prefer the running run's project; fall back to whatever is selected
+  // in the start form so the Standards modal preselects it before kickoff.
+  const activeProject = runActiveProject ?? formProject;
 
   return (
     <div className="min-h-full bg-gradient-to-br from-slate-50 via-white to-slate-100 text-slate-900">
@@ -42,7 +47,7 @@ export default function App() {
         {runId ? (
           <RunView runId={runId} onReset={() => setRunId(null)} />
         ) : (
-          <StartForm onStarted={setRunId} />
+          <StartForm onStarted={setRunId} onProjectChange={setFormProject} />
         )}
       </main>
       {standardsOpen && (

@@ -1,5 +1,5 @@
 import re
-from typing import Literal
+from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field
 
@@ -82,11 +82,50 @@ class HitlOption(BaseModel):
     description: str
 
 
+class HitlKvItem(BaseModel):
+    key: str
+    value: str
+
+
+class HitlKvBlock(BaseModel):
+    kind: Literal["kv"] = "kv"
+    title: str | None = None
+    items: list[HitlKvItem]
+
+
+class HitlTextBlock(BaseModel):
+    kind: Literal["text"] = "text"
+    title: str | None = None
+    body: str
+
+
+class HitlBulletsBlock(BaseModel):
+    kind: Literal["bullets"] = "bullets"
+    title: str | None = None
+    items: list[str]
+
+
+class HitlStoriesBlock(BaseModel):
+    kind: Literal["stories"] = "stories"
+    title: str | None = None
+    stories: list[UserStory]
+
+
+HitlBlock = Annotated[
+    Union[HitlKvBlock, HitlTextBlock, HitlBulletsBlock, HitlStoriesBlock],
+    Field(discriminator="kind"),
+]
+
+
+def kv_block(items: dict[str, str], title: str | None = None) -> HitlKvBlock:
+    return HitlKvBlock(title=title, items=[HitlKvItem(key=k, value=v) for k, v in items.items()])
+
+
 class HitlRequest(BaseModel):
     return_to: str
     agent: str
     reason: str
-    context: dict[str, str]
+    blocks: list[HitlBlock] = Field(default_factory=list)
     options: list[HitlOption]
     guidance_prompt: str | None = None
 

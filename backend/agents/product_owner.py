@@ -4,7 +4,7 @@ from agent_framework.openai import OpenAIChatCompletionClient
 from agents.base import SdlcExecutor
 from hitl.labels import HitlLabel, HitlMixin
 from memory.project import ProjectMemory
-from models import Backlog, DeploymentStatus, HitlDecision, HitlOption, HitlRequest
+from models import Backlog, DeploymentStatus, HitlDecision, HitlOption, HitlRequest, HitlStoriesBlock, kv_block
 from prompts import get_prompt
 from utils.logging import log
 from utils.state import get_workflow_state, set_workflow_state
@@ -20,13 +20,7 @@ class ProductOwner(SdlcExecutor, HitlMixin):
         return "ProductOwnerAgent"
 
     def _instructions(self) -> str:
-        return get_prompt(
-            "product-owner-agent-instructions",
-            variables={
-                "project_constitution": self._standards
-                or "(no project constitution provided — proceed with best judgement)"
-            },
-        )
+        return get_prompt("product-owner-agent-instructions")
 
     @handler
     async def create_backlog(self, goal: str, ctx: WorkflowContext[Backlog | HitlRequest | DeploymentStatus]) -> None:
@@ -84,7 +78,6 @@ class ProductOwner(SdlcExecutor, HitlMixin):
             return
 
         log.warning(f"ProductOwner: only {len(backlog.stories)} stories generated (minimum expected: {_MIN_STORIES}).")
-        story_list = "\n".join(f"  {i + 1}. {s.title}" for i, s in enumerate(backlog.stories))
         state = get_workflow_state(ctx)
         state.pending_backlog = backlog
         state.pending_goal = goal
@@ -94,10 +87,10 @@ class ProductOwner(SdlcExecutor, HitlMixin):
                 return_to="ProductOwner",
                 agent="ProductOwner",
                 reason=f"Only {len(backlog.stories)} stories generated — the goal may be too vague or too narrow.",
-                context={
-                    "Stories": f"{len(backlog.stories)} stories\n{story_list}",
-                    "Goal": goal,
-                },
+                blocks=[
+                    kv_block({"Goal": goal}),
+                    HitlStoriesBlock(title="Generated stories", stories=backlog.stories),
+                ],
                 options=[
                     HitlOption(label=HitlLabel.PROCEED, description="Accept the backlog as-is and continue"),
                     HitlOption(label=HitlLabel.REGENERATE, description="Discard and regenerate the backlog"),

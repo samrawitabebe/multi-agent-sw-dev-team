@@ -1,6 +1,6 @@
 import asyncio
 
-from models import HitlDecision, HitlRequest
+from models import HitlBulletsBlock, HitlDecision, HitlKvBlock, HitlRequest, HitlStoriesBlock, HitlTextBlock
 
 _BOLD = "\033[1m"
 _CYAN = "\033[36m"
@@ -15,14 +15,32 @@ async def terminal_hitl_prompt(request: HitlRequest) -> HitlDecision:
     print(f"{_BOLD}{_CYAN} 👤 HUMAN REVIEW REQUIRED — {request.agent}{_RESET}")
     print(f"{_CYAN}{_LINE}{_RESET}")
     print(f" {_BOLD}Reason:{_RESET} {request.reason}")
-    for key, value in request.context.items():
-        display = str(value)
-        if "\n" in display:
-            print(f" {_BOLD}{key}:{_RESET}")
-            for line in display.splitlines():
+    for block in request.blocks:
+        if block.title:
+            print(f" {_BOLD}{block.title}:{_RESET}")
+        if isinstance(block, HitlKvBlock):
+            for item in block.items:
+                value = item.value
+                if "\n" in value:
+                    print(f"   {_BOLD}{item.key}:{_RESET}")
+                    for line in value.splitlines():
+                        print(f"     {line}")
+                else:
+                    print(f"   {_BOLD}{item.key}:{_RESET} {value}")
+        elif isinstance(block, HitlTextBlock):
+            for line in block.body.splitlines() or [""]:
                 print(f"   {line}")
-        else:
-            print(f" {_BOLD}{key}:{_RESET} {display}")
+        elif isinstance(block, HitlBulletsBlock):
+            for item in block.items:
+                print(f"   • {item}")
+        elif isinstance(block, HitlStoriesBlock):
+            for i, s in enumerate(block.stories, 1):
+                num = s.issue_number or i
+                print(f"   #{num} {s.title}")
+                if s.description:
+                    print(f"      {s.description}")
+                for c in s.acceptance_criteria:
+                    print(f"      • {c}")
     print(f"{_CYAN}{_LINE}{_RESET}")
     for i, opt in enumerate(request.options, 1):
         print(f"  {_BOLD}[{i}]{_RESET} {_YELLOW}{opt.label}{_RESET} — {opt.description}")

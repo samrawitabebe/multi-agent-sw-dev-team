@@ -24,6 +24,12 @@ class ProjectMemory:
         self._user_id = _sanitise(f"{project_name}--{mode}")
         self._client = None
         self._enabled = False
+        # Whether the project's constitution is already stored in this
+        # memory namespace. Set by the workflow at run start (see
+        # `workflow.py:stream_sdlc_workflow`). Used by agents to decide
+        # whether to embed the constitution in their system prompt or
+        # rely on the memory provider to inject it.
+        self.has_constitution: bool = False
         self._init()
 
     def _init(self) -> None:
@@ -43,6 +49,10 @@ class ProjectMemory:
         except Exception as e:
             log.warning(f"ProjectMemory: failed to initialise ({e})")
 
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
     def providers_for(self, agent_name: str) -> list:
         if not self._enabled:
             return []
@@ -53,6 +63,75 @@ class ProjectMemory:
                 user_id=self._user_id,
             )
         ]
+
+    async def get_project_standards(self) -> str | None:
+        """Return the constitution memory for this project, or None if not yet
+        written. Single deterministic fetch, no semantic search."""
+        if not self._enabled:
+            return None
+        try:
+            results = await self._client.get_all(
+                filters={
+                    "AND": [
+                        {"user_id": self._user_id},
+                        {"metadata": {"category": "constitution"}},
+                    ]
+                },
+                page=1,
+                page_size=10,
+            )
+        except Exception as e:
+            log.warning(f"ProjectMemory: get_project_standards failed ({e}).")
+            return None
+        memories = results.get("results", []) if isinstance(results, dict) else results
+        if not memories:
+            return None
+        # Take the most recent constitution entry; mem0 can produce extracted
+        # facts so we glue them together for completeness.
+        lines: list[str] = []
+        for m in memories:
+            if isinstance(m, dict) and m.get("memory"):
+                lines.append(m["memory"])
+        return "\n\n".join(lines).strip() or None
+
+    async def save_project_standards(self, content: str) -> None:
+        """Write the constitution to the project's memory. Idempotent: deletes
+        any prior constitution memories first to avoid duplicate facts."""
+        if not self._enabled:
+            return
+        try:
+            existing = await self._client.get_all(
+                filters={
+                    "AND": [
+                        {"user_id": self._user_id},
+                        {"metadata": {"category": "constitution"}},
+                    ]
+                },
+                page=1,
+                page_size=50,
+            )
+            old = existing.get("results", []) if isinstance(existing, dict) else existing
+            for m in old or []:
+                if isinstance(m, dict) and m.get("id"):
+                    try:
+                        await self._client.delete(memory_id=m["id"])
+                    except Exception:
+                        pass
+        except Exception as e:
+            log.warning(f"ProjectMemory: could not clear prior constitution ({e}).")
+
+        try:
+            await self._client.add(
+                [
+                    {"role": "user", "content": f"Project constitution for '{self.project_name}':\n{content}"},
+                    {"role": "assistant", "content": "Stored project constitution."},
+                ],
+                user_id=self._user_id,
+                metadata={"project": self.project_name, "category": "constitution"},
+            )
+            log.info(f"ProjectMemory: persisted constitution for '{self.project_name}'.")
+        except Exception as e:
+            log.warning(f"ProjectMemory: constitution persist failed ({e})")
 
     async def _load_existing_notes(self) -> str:
         try:

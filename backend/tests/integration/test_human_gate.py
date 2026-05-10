@@ -2,7 +2,7 @@ import pytest
 from agent_framework import WorkflowBuilder
 
 from agents.human_gate import HumanGate
-from models import HitlOption, HitlRequest
+from models import HitlOption, HitlRequest, kv_block
 
 
 @pytest.mark.integration
@@ -13,7 +13,7 @@ async def test_human_gate_emits_request_info():
         return_to="Developer",
         agent="Developer",
         reason="Please review this change.",
-        context={"Story": "Ping Route"},
+        blocks=[kv_block({"Story": "Ping Route"})],
         options=[HitlOption(label="PROCEED", description="Proceed with development")],
     )
 

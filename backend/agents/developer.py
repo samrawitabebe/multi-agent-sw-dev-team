@@ -16,10 +16,12 @@ from models import (
     HitlDecision,
     HitlOption,
     HitlRequest,
+    HitlTextBlock,
     QAFeedback,
     ReviewerFeedback,
     UserStory,
     WorkflowState,
+    kv_block,
 )
 from prompts import get_prompt
 from utils.formatters import build_patch_context, format_acceptance_criteria, format_codebase
@@ -352,11 +354,15 @@ class Developer(SdlcExecutor, HitlMixin):
                     return_to="Developer",
                     agent="Developer",
                     reason=f"Max bug fixes ({state.max_bug_fixes}) reached — QA keeps failing after merge.",
-                    context={
-                        "Story": state.current_story.title,
-                        "Last QA feedback": feedback.feedback,
-                        "Bug fix attempts": str(state.bug_fix_count),
-                    },
+                    blocks=[
+                        kv_block(
+                            {
+                                "Story": state.current_story.title,
+                                "Bug fix attempts": str(state.bug_fix_count),
+                            }
+                        ),
+                        HitlTextBlock(title="Last QA feedback", body=feedback.feedback),
+                    ],
                     options=[
                         HitlOption(label=HitlLabel.RETRY, description="Give the developer one more attempt"),
                         HitlOption(label=HitlLabel.GUIDANCE, description="Provide guidance and retry"),

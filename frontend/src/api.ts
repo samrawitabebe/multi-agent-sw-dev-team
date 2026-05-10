@@ -1,5 +1,38 @@
 export type HitlOption = { label: string; description: string };
 
+export type HitlStory = {
+  title: string;
+  description: string;
+  acceptance_criteria: string[];
+  issue_number: number | null;
+};
+
+export type HitlKvBlock = {
+  kind: "kv";
+  title: string | null;
+  items: { key: string; value: string }[];
+};
+
+export type HitlTextBlock = {
+  kind: "text";
+  title: string | null;
+  body: string;
+};
+
+export type HitlBulletsBlock = {
+  kind: "bullets";
+  title: string | null;
+  items: string[];
+};
+
+export type HitlStoriesBlock = {
+  kind: "stories";
+  title: string | null;
+  stories: HitlStory[];
+};
+
+export type HitlBlock = HitlKvBlock | HitlTextBlock | HitlBulletsBlock | HitlStoriesBlock;
+
 export type RunEvent = (
   | { type: "executor_invoked"; executor_id: string }
   | { type: "executor_completed"; executor_id: string; data: string }
@@ -14,7 +47,7 @@ export type RunEvent = (
       agent: string;
       return_to: string;
       reason: string;
-      context: Record<string, string>;
+      blocks: HitlBlock[];
       options: HitlOption[];
       guidance_prompt: string | null;
     }
@@ -93,6 +126,7 @@ export type StandardsResponse = {
   content: string;
   scope: "project" | "default" | "empty";
   project: string | null;
+  locked: boolean;
 };
 
 export async function fetchStandards(project?: string): Promise<StandardsResponse> {

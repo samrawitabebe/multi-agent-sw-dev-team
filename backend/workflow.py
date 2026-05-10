@@ -127,7 +127,7 @@ def build_sdlc_workflow(
     return builder.build()
 
 
-def _build_default_workflow(project_name: str, mode: Mode):
+async def _build_default_workflow(project_name: str, mode: Mode):
     repo_name = project_name if mode == "integrated" else None
     if repo_name:
         log.info(f"Integrated mode — DevOps will configure '{repo_name}'.")
@@ -137,6 +137,30 @@ def _build_default_workflow(project_name: str, mode: Mode):
     client = openai_client()
     developer_client = openai_client(model=CODER_MODEL)
     memory = ProjectMemory(project_name=project_name, mode=mode)
+
+    # Decide once per run whether this is a "new" or "existing" project.
+    # New projects get the constitution embedded in agent system prompts;
+    # existing projects rely on the memory provider to inject it.
+    if memory.enabled:
+        try:
+            existing = await memory.get_project_standards()
+        except Exception as e:
+            log.warning(f"workflow: constitution fetch failed ({e}); treating project as new.")
+            existing = None
+        if existing:
+            memory.has_constitution = True
+        else:
+            from prompts import load_project_standards
+
+            content = load_project_standards("workflow-init", project_name).strip()
+            if content:
+                try:
+                    await memory.save_project_standards(content)
+                except Exception as e:
+                    log.warning(f"workflow: constitution write failed ({e}).")
+            # has_constitution stays False so agents embed in system prompt.
+    # If memory is disabled, has_constitution stays False and the file-based
+    # fallback in agents.base._maybe_append_constitution embeds it directly.
 
     product_owner = ProductOwner(client=client, memory=memory)
     manager = BacklogManager()
@@ -180,7 +204,8 @@ async def stream_sdlc_workflow(
     hitl_resolver: HitlResolver = terminal_hitl_prompt,
 ) -> AsyncGenerator:
     setup_observability()
-    workflow = _build_default_workflow(project_name, _resolve_mode(mode))
+    resolved_mode = _resolve_mode(mode)
+    workflow = await _build_default_workflow(project_name, resolved_mode)
     log.info(f"Starting SDLC workflow for: '{requirement}' (project: '{project_name}')")
 
     pending: dict = {}

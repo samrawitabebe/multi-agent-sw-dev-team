@@ -12,8 +12,10 @@ from models import (
     HitlDecision,
     HitlOption,
     HitlRequest,
+    HitlTextBlock,
     ReviewerFeedback,
     UserStory,
+    kv_block,
 )
 from prompts import get_prompt
 from repos.github import GithubRepository
@@ -253,11 +255,15 @@ class Reviewer(SdlcExecutor, HitlMixin):
                         f"Consecutive rejection on revision {state.revision_count} — "
                         "possible developer/reviewer oscillation."
                     ),
-                    context={
-                        "Story": state.current_story.title,
-                        "Feedback": result.feedback,
-                        "Revisions so far": str(state.revision_count),
-                    },
+                    blocks=[
+                        kv_block(
+                            {
+                                "Story": state.current_story.title,
+                                "Revisions so far": str(state.revision_count),
+                            }
+                        ),
+                        HitlTextBlock(title="Reviewer feedback", body=result.feedback),
+                    ],
                     options=[
                         HitlOption(
                             label=HitlLabel.TRUST_REVIEWER,

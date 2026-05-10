@@ -50,11 +50,25 @@ def langfuse_trace_url(trace_id_hex: str) -> str | None:
 
 
 def record_hitl_span(original: HitlRequest, response: HitlDecision) -> None:
+    from models import HitlBulletsBlock, HitlKvBlock, HitlStoriesBlock, HitlTextBlock
+
     input_text = (
         f"Agent: {original.agent}\nReason: {original.reason}\nOptions: {', '.join(o.label for o in original.options)}"
     )
-    if original.context:
-        input_text += "\nContext:\n" + "\n".join(f"  {k}: {v}" for k, v in original.context.items())
+    for block in original.blocks:
+        header = f"\n{block.title}:" if block.title else "\nContext:"
+        if isinstance(block, HitlKvBlock):
+            input_text += header + "\n" + "\n".join(f"  {it.key}: {it.value}" for it in block.items)
+        elif isinstance(block, HitlTextBlock):
+            input_text += header + "\n" + block.body
+        elif isinstance(block, HitlBulletsBlock):
+            input_text += header + "\n" + "\n".join(f"  - {it}" for it in block.items)
+        elif isinstance(block, HitlStoriesBlock):
+            input_text += (
+                header
+                + "\n"
+                + "\n".join(f"  #{(s.issue_number or i + 1)} {s.title}" for i, s in enumerate(block.stories))
+            )
     output_text = f"Choice: {response.label}"
     if response.guidance:
         output_text += f"\nGuidance: {response.guidance}"

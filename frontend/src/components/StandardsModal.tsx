@@ -7,10 +7,7 @@ type Props = {
 };
 
 export function StandardsModal({ onClose, initialProject }: Props) {
-  const [scope, setScope] = useState<"default" | "project">(
-    initialProject ? "project" : "default"
-  );
-  const [project, setProject] = useState<string>(initialProject ?? "");
+  const project = initialProject ?? null;
   const [data, setData] = useState<StandardsResponse | null>(null);
   const [content, setContent] = useState<string>("");
   const [original, setOriginal] = useState<string>("");
@@ -20,29 +17,23 @@ export function StandardsModal({ onClose, initialProject }: Props) {
   useEffect(() => {
     setError(null);
     setData(null);
-    const ask = scope === "project" ? project.trim() : undefined;
-    if (scope === "project" && !ask) {
-      setContent("");
-      setOriginal("");
-      return;
-    }
-    fetchStandards(ask)
+    fetchStandards(project ?? undefined)
       .then((r) => {
         setData(r);
         setContent(r.content);
         setOriginal(r.content);
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  }, [scope, project]);
+  }, [project]);
 
   const dirty = content !== original;
-  const canEdit = scope === "default" || project.trim().length > 0;
+  const locked = !!data?.locked;
 
   async function handleSave() {
     setSaving(true);
     setError(null);
     try {
-      const r = await saveStandards(content, scope === "project" ? project.trim() : undefined);
+      const r = await saveStandards(content, project ?? undefined);
       setData(r);
       setOriginal(r.content);
     } catch (e) {
@@ -52,65 +43,63 @@ export function StandardsModal({ onClose, initialProject }: Props) {
     }
   }
 
+  const headline = project
+    ? `Project constitution · ${project}`
+    : "Default constitution template";
+  const subhead = project
+    ? "The standards the agents read for this project."
+    : "Edits to the default apply to every new project that does not have its own constitution.";
+
   return (
     <div className="fixed inset-0 z-10 grid place-items-center bg-slate-900/40 p-4 backdrop-blur-sm">
       <div className="flex h-[80vh] w-full max-w-3xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl">
         <header className="flex items-start justify-between border-b border-slate-200 px-5 py-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Project standards</h2>
-            <p className="text-xs text-slate-500">
-              Constitution agents read at startup. Per-project files override the default.
-            </p>
+            <h2 className="text-base font-semibold text-slate-900">{headline}</h2>
+            <p className="text-xs text-slate-500">{subhead}</p>
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            aria-label="Close"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-2">
+            {locked && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-amber-800">
+                Locked
+              </span>
+            )}
+            <button
+              onClick={onClose}
+              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              aria-label="Close"
+            >
+              ✕
+            </button>
+          </div>
         </header>
 
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/50 px-5 py-3">
-          <Segment
-            options={[
-              { value: "default", label: "Default template" },
-              { value: "project", label: "Specific project" },
-            ]}
-            value={scope}
-            onChange={(v) => setScope(v as "default" | "project")}
-          />
-          {scope === "project" && (
-            <input
-              value={project}
-              onChange={(e) => setProject(e.target.value)}
-              placeholder="project name"
-              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-sm shadow-inner outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
-            />
+        <div className="flex flex-1 flex-col gap-2 overflow-hidden p-5">
+          {locked && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              This project's constitution is locked. The standards were stored at first
+              save and the agents read them from then on; editing after the fact would
+              risk contradicting the repository state already produced. To use different
+              standards, start a new project.
+            </div>
           )}
-          {data && (
-            <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-slate-600">
-              {data.scope === "project"
-                ? `editing project · ${data.project}`
-                : data.scope === "default"
-                  ? "showing default"
-                  : "empty"}
-              {scope === "project" && data.scope === "default" && " (no override yet)"}
-            </span>
-          )}
-        </div>
-
-        <div className="flex-1 overflow-hidden p-5">
-          {!canEdit ? (
-            <div className="text-sm text-slate-500">Enter a project name to load its standards.</div>
-          ) : data === null && !error ? (
+          {data === null && !error ? (
             <div className="text-sm text-slate-500">Loading…</div>
+          ) : error ? (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+            </div>
           ) : (
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
               spellCheck={false}
-              className="h-full w-full resize-none rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-sm shadow-inner outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
+              readOnly={locked}
+              className={`h-full w-full resize-none rounded-lg border p-3 font-mono text-sm shadow-inner outline-none ${
+                locked
+                  ? "border-slate-200 bg-slate-100 text-slate-700"
+                  : "border-slate-300 bg-slate-50 focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
+              }`}
             />
           )}
         </div>
@@ -119,8 +108,8 @@ export function StandardsModal({ onClose, initialProject }: Props) {
           <span className="text-xs text-slate-500">
             {error ? (
               <span className="text-red-600">{error}</span>
-            ) : !canEdit ? (
-              "Pick a project to start"
+            ) : locked ? (
+              "Read-only"
             ) : dirty ? (
               "Unsaved changes"
             ) : (
@@ -136,43 +125,14 @@ export function StandardsModal({ onClose, initialProject }: Props) {
             </button>
             <button
               onClick={handleSave}
-              disabled={!canEdit || !dirty || saving}
+              disabled={!dirty || saving || locked}
               className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-slate-800 disabled:opacity-50"
             >
-              {saving ? "Saving…" : scope === "project" ? "Save for project" : "Save default"}
+              {saving ? "Saving…" : project ? "Save for project" : "Save default"}
             </button>
           </div>
         </footer>
       </div>
-    </div>
-  );
-}
-
-function Segment<T extends string>({
-  options,
-  value,
-  onChange,
-}: {
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
-      {options.map((opt) => (
-        <button
-          key={opt.value}
-          type="button"
-          onClick={() => onChange(opt.value)}
-          className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-            value === opt.value
-              ? "bg-slate-900 text-white"
-              : "text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          {opt.label}
-        </button>
-      ))}
     </div>
   );
 }

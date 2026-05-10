@@ -28,3 +28,4 @@ class StandardsResponse(BaseModel):
     content: str
     scope: Literal["project", "default", "empty"]
     project: str | None = None
+    locked: bool = False

@@ -22,6 +22,7 @@ from models import (
     QAFeedback,
     ReviewerFeedback,
     UserStory,
+    kv_block,
 )
 from utils.state import get_workflow_state, set_workflow_state
 from workflow import build_sdlc_workflow
@@ -126,11 +127,15 @@ class StubDeveloper(Executor):
                     return_to="Developer",
                     agent="Developer",
                     reason=f"Max bug fixes ({state.max_bug_fixes}) reached.",
-                    context={
-                        "Story": state.current_story.title,
-                        "Last QA feedback": feedback.feedback,
-                        "Bug fix attempts": str(state.bug_fix_count),
-                    },
+                    blocks=[
+                        kv_block(
+                            {
+                                "Story": state.current_story.title,
+                                "Last QA feedback": feedback.feedback,
+                                "Bug fix attempts": str(state.bug_fix_count),
+                            }
+                        ),
+                    ],
                     options=[
                         HitlOption(label="Retry", description="Give the developer one more attempt"),
                         HitlOption(label="Skip", description="Skip this story"),

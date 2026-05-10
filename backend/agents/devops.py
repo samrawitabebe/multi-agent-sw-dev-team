@@ -42,13 +42,7 @@ class DevOps(SdlcExecutor, HitlMixin):
         return "DevOpsAgent"
 
     def _instructions(self) -> str:
-        return get_prompt(
-            "devops-agent-instructions",
-            variables={
-                "project_constitution": self._standards
-                or "(no project constitution provided — proceed with best judgement)"
-            },
-        )
+        return get_prompt("devops-agent-instructions")
 
     def _tools(self) -> list | None:
         if not self._repo_name:
@@ -71,7 +65,6 @@ class DevOps(SdlcExecutor, HitlMixin):
                 "owner": GITHUB_OWNER,
                 "repo": self._repo_name,
                 "goal": goal,
-                "project_constitution": self._standards or "(none provided)",
             },
         )
         try:

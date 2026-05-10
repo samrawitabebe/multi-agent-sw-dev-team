@@ -122,7 +122,7 @@ async def _drive_run(run: Run) -> None:
                 "agent": req.agent,
                 "return_to": req.return_to,
                 "reason": req.reason,
-                "context": req.context,
+                "blocks": [b.model_dump() for b in req.blocks],
                 "options": [opt.model_dump() for opt in req.options],
                 "guidance_prompt": req.guidance_prompt,
             }
@@ -176,6 +176,9 @@ def _serialise_event(event) -> dict:
     return base
 
 
-def _format_data(data: object) -> str:
+def _format_data(data: object, max_len: int = 4000) -> str:
+    """Truncate at 4000 chars by default — enough to surface the full
+    ReviewerFeedback / QAFeedback message without flooding the SSE stream
+    on large patches."""
     text = repr(data)
-    return text if len(text) <= 200 else text[:197] + "..."
+    return text if len(text) <= max_len else text[: max_len - 3] + "..."

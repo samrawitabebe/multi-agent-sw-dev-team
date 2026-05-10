@@ -12,6 +12,7 @@ from models import (
     HitlRequest,
     QAFeedback,
     UserStory,
+    kv_block,
 )
 from sandbox.profiles import detect_profile, plan_from_profile
 from utils.deployment_report import render_report
@@ -100,11 +101,16 @@ class BacklogManager(Executor):
                     return_to="BacklogManager",
                     agent="BacklogManager",
                     reason="All stories processed. Approve final delivery?",
-                    context={
-                        "Successful": str(sum(1 for r in state.deployment_log if r.status == "SUCCESS")),
-                        "Skipped": str(sum(1 for r in state.deployment_log if r.status == "SKIPPED")),
-                        "Failed": str(sum(1 for r in state.deployment_log if r.status == "FAILED")),
-                    },
+                    blocks=[
+                        kv_block(
+                            {
+                                "Successful": str(sum(1 for r in state.deployment_log if r.status == "SUCCESS")),
+                                "Skipped": str(sum(1 for r in state.deployment_log if r.status == "SKIPPED")),
+                                "Failed": str(sum(1 for r in state.deployment_log if r.status == "FAILED")),
+                            },
+                            title="Story outcomes",
+                        ),
+                    ],
                     options=[
                         HitlOption(label=HitlLabel.PROCEED, description="Build and ship the final image"),
                         HitlOption(label=HitlLabel.ABORT, description="Abort without finalizing delivery"),

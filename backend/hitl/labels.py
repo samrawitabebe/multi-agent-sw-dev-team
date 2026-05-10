@@ -3,7 +3,7 @@ from typing import Any
 
 from agent_framework import WorkflowContext
 
-from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest
+from models import DeploymentStatus, HitlDecision, HitlOption, HitlRequest, HitlTextBlock, kv_block
 from utils.logging import log
 
 
@@ -75,11 +75,15 @@ class HitlMixin:
                 return_to=return_to,
                 agent=agent_name,
                 reason=f"{agent_name} failed unexpectedly: {type(exc).__name__}.",
-                context={
-                    "Story": story_title,
-                    "Error type": type(exc).__name__,
-                    "Error message": str(exc)[:500],
-                },
+                blocks=[
+                    kv_block(
+                        {
+                            "Story": story_title,
+                            "Error type": type(exc).__name__,
+                        }
+                    ),
+                    HitlTextBlock(title="Error message", body=str(exc)[:500]),
+                ],
                 options=options,
                 guidance_prompt=guidance_prompt,
             )
