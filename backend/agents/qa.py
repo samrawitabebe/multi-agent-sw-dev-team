@@ -42,7 +42,9 @@ class QAEngineer(SdlcExecutor, HitlMixin):
         return get_prompt("qa-engineer-agent-instructions")
 
     async def _fetch_main_tree(self) -> dict[str, str]:
-        assert self._repo_name is not None and GITHUB_TOKEN, "QA: integrated mode requires repo_name and GITHUB_TOKEN"
+        assert self._repo_name is not None and GITHUB_TOKEN and GITHUB_OWNER, (
+            "QA: integrated mode requires repo_name, GITHUB_TOKEN, and GITHUB_OWNER"
+        )
         return await clone_repo(GITHUB_OWNER, self._repo_name, GITHUB_TOKEN)
 
     @staticmethod
@@ -79,7 +81,9 @@ class QAEngineer(SdlcExecutor, HitlMixin):
         log.info(f"QA verdict: approved={result.is_approved} — {result.feedback[:100]}")
         return result
 
-    async def _acquire_snapshot(self, ctx: WorkflowContext[QAFeedback]) -> dict[str, str] | None:
+    async def _acquire_snapshot(
+        self, ctx: WorkflowContext[QAFeedback | DeploymentStatus | HitlRequest]
+    ) -> dict[str, str] | None:
         if self._repo_name:
             log.info(f"QA: cloning merged main from {GITHUB_OWNER}/{self._repo_name}...")
             try:

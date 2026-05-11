@@ -1,3 +1,5 @@
+import asyncio
+
 from agent_framework import AgentSession, WorkflowContext, handler
 from agent_framework.openai import OpenAIChatCompletionClient
 from pydantic import ValidationError
@@ -36,14 +38,25 @@ class Reviewer(SdlcExecutor, HitlMixin):
         id: str | None = None,
     ):
         self._repo_name = repo_name
-        self._github = GithubRepository(GITHUB_OWNER, repo_name, role="reviewer") if repo_name else None
+        if repo_name and GITHUB_OWNER:
+            self._github = GithubRepository(GITHUB_OWNER, repo_name, role="reviewer")
+        else:
+            self._github = None
         super().__init__(client=client, memory=memory, id=id)
 
     def _agent_name(self) -> str:
         return "ReviewerAgent"
 
     def _instructions(self) -> str:
-        return get_prompt("reviewer-agent-instructions")
+        git_instructions = (
+            get_prompt("reviewer-git-instructions", variables={"owner": GITHUB_OWNER, "repo_name": self._repo_name})
+            if self._repo_name
+            else ""
+        )
+        return get_prompt(
+            "reviewer-agent-instructions",
+            variables={"git_instructions": git_instructions},
+        )
 
     def _tools(self) -> list | None:
         if not self._repo_name:
@@ -71,16 +84,32 @@ class Reviewer(SdlcExecutor, HitlMixin):
                 "codebase_section": codebase_section,
             },
         )
-        response = await self.agent.run(prompt, options={"temperature": 0.1})
-        text = last_assistant_json(response, required_keys=("is_approved", "feedback"))
-        if not text:
-            log.error("Reviewer: LLM produced no JSON ReviewerFeedback.")
-            return None
-        try:
-            return ReviewerFeedback.model_validate_json(text)
-        except ValidationError as e:
-            log.error(f"Reviewer: could not parse ReviewerFeedback: {e}")
-            return None
+        # Up to 3 attempts for the same transient reasons covered in
+        # Developer._run_agent: structured-output dropout and upstream 500s.
+        last_exc: Exception | None = None
+        for attempt in range(1, 4):
+            try:
+                response = await self.agent.run(prompt, options={"temperature": 0.1})
+                text = last_assistant_json(response, required_keys=("is_approved", "feedback"))
+                if text:
+                    try:
+                        return ReviewerFeedback.model_validate_json(text)
+                    except ValidationError as e:
+                        log.warning(f"Reviewer: attempt {attempt}/3 parse failed ({e}); retrying.")
+                else:
+                    log.warning(f"Reviewer: attempt {attempt}/3 returned no JSON; retrying.")
+            except Exception as e:
+                last_exc = e
+                log.warning(
+                    f"Reviewer: attempt {attempt}/3 raised ({type(e).__name__}: {e!s:.200}); retrying after delay."
+                )
+            if attempt < 3:
+                await asyncio.sleep(2 * attempt)
+        if last_exc:
+            log.error(f"Reviewer: all 3 attempts failed; last error: {type(last_exc).__name__}")
+        else:
+            log.error("Reviewer: all 3 attempts produced no parseable JSON.")
+        return None
 
     async def _run_integrated(self, story: UserStory, artifact: CodeIncrement) -> ReviewerFeedback | None:
         """Always do a code review. Always check CI. Combine both signals into
@@ -133,18 +162,32 @@ class Reviewer(SdlcExecutor, HitlMixin):
                 "acceptance_criteria": format_acceptance_criteria(story.acceptance_criteria),
             },
         )
+        last_exc: Exception | None = None
         async with self.agent:
-            response = await self.agent.run(prompt, session=AgentSession())
-
-        text = last_assistant_json(response, required_keys=("is_approved", "feedback"))
-        if not text:
-            log.error("Reviewer: code-review LLM produced no JSON.")
-            return None
-        try:
-            return ReviewerFeedback.model_validate_json(text)
-        except ValidationError as e:
-            log.error(f"Reviewer: could not parse code-review feedback: {e}")
-            return None
+            for attempt in range(1, 4):
+                try:
+                    response = await self.agent.run(prompt, session=AgentSession())
+                    text = last_assistant_json(response, required_keys=("is_approved", "feedback"))
+                    if text:
+                        try:
+                            return ReviewerFeedback.model_validate_json(text)
+                        except ValidationError as e:
+                            log.warning(f"Reviewer: code-review attempt {attempt}/3 parse failed ({e}); retrying.")
+                    else:
+                        log.warning(f"Reviewer: code-review attempt {attempt}/3 returned no JSON; retrying.")
+                except Exception as e:
+                    last_exc = e
+                    log.warning(
+                        f"Reviewer: code-review attempt {attempt}/3 raised "
+                        f"({type(e).__name__}: {e!s:.200}); retrying after delay."
+                    )
+                if attempt < 3:
+                    await asyncio.sleep(2 * attempt)
+        if last_exc:
+            log.error(f"Reviewer: code-review all 3 attempts failed; last error: {type(last_exc).__name__}")
+        else:
+            log.error("Reviewer: code-review all 3 attempts produced no parseable JSON.")
+        return None
 
     async def _merge_pr(self, pr_number: int) -> None:
         assert self._github is not None

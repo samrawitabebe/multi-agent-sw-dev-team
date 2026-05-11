@@ -241,11 +241,32 @@ class Developer(SdlcExecutor, HitlMixin):
         return artifact
 
     async def _run_agent(self, prompt: str, branch: str | None) -> CodeIncrement:
-        if self._repo_name:
-            if branch is None:
-                raise ValueError("Developer: integrated mode requires a branch.")
-            return await self._run_integrated(prompt, branch)
-        return await self._run_local(prompt)
+        # Two transient failure modes covered here:
+        #   (a) the LLM occasionally drops out of structured-output mode or
+        #       truncates JSON on long prompts, surfacing as ValueError;
+        #   (b) the upstream model server briefly disconnects (500 errors),
+        #       surfacing as ChatClientException or generic Exception from the
+        #       framework. Either resolves on retry; only persistent failure
+        #       escalates to the Human Gate. A short delay between attempts
+        #       gives the upstream a chance to recover from (b).
+        last_exc: Exception | None = None
+        for attempt in range(1, 4):  # up to 3 LLM attempts
+            try:
+                if self._repo_name:
+                    if branch is None:
+                        raise ValueError("Developer: integrated mode requires a branch.")
+                    return await self._run_integrated(prompt, branch)
+                return await self._run_local(prompt)
+            except Exception as e:
+                last_exc = e
+                log.warning(
+                    f"Developer: attempt {attempt}/3 failed ({type(e).__name__}: {e!s:.200}); "
+                    f"{'retrying after delay' if attempt < 3 else 'escalating to HITL'}."
+                )
+                if attempt < 3:
+                    await asyncio.sleep(2 * attempt)  # 2s, 4s back-off
+        assert last_exc is not None
+        raise last_exc
 
     async def _execute_and_emit(
         self,

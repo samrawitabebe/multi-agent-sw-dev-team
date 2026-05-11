@@ -35,7 +35,10 @@ class DevOps(SdlcExecutor, HitlMixin):
         id: str | None = None,
     ):
         self._repo_name = repo_name
-        self._github = GithubRepository(GITHUB_OWNER, repo_name, role="devops") if repo_name else None
+        if repo_name and GITHUB_OWNER:
+            self._github = GithubRepository(GITHUB_OWNER, repo_name, role="devops")
+        else:
+            self._github = None
         super().__init__(client=client, memory=memory, load_standards=True, id=id)
 
     def _agent_name(self) -> str:
@@ -140,7 +143,7 @@ class DevOps(SdlcExecutor, HitlMixin):
         )
 
     async def _read_final_tree(self) -> dict[str, str]:
-        if self._repo_name and GITHUB_TOKEN:
+        if self._repo_name and GITHUB_TOKEN and GITHUB_OWNER:
             try:
                 return await clone_repo(GITHUB_OWNER, self._repo_name, GITHUB_TOKEN)
             except Exception as e:

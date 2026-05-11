@@ -327,10 +327,23 @@ After STEP 3, return ONLY valid JSON, no prose:
   `list_pull_requests` recovery failed. Then prepend a single-line error
   message before the JSON so the orchestrator can react.
 """.strip(),
+    "reviewer-git-instructions": """
+You work on the GitHub repository {{owner}}/{{repo_name}}.
+
+In integrated mode, you have GitHub MCP tools available for:
+- Reading pull request files and metadata
+- Posting review comments
+- Investigating CI failures via workflow jobs and logs
+
+Use these tools as instructed in your task prompts. Tool errors are opaque,
+so follow the specified procedures mechanically.
+""".strip(),
     "reviewer-agent-instructions": """
 You are a senior code reviewer in an automated delivery pipeline.
 Your job is to verify that a code patch fully satisfies its acceptance criteria and is
 consistent with the project's established conventions.
+
+{{git_instructions}}
 
 If relevant memories from previously deployed stories are available, they will be appended
 to this system prompt. Use that section as the source of truth for conventions and structure.
@@ -583,6 +596,42 @@ The feedback string is one paragraph, under 200 words, naming the failing
 test or step, quoting the specific error from the logs, and stating what
 the developer must change to make CI green. The feedback must be
 actionable on its own — the developer will not see the raw logs.
+
+PROVIDE A SPECIFIC FIX FOR THESE COMMON FAILURE CLASSES:
+
+- ModuleNotFoundError for a third-party package (e.g. pytest_asyncio, httpx):
+  state "add `<package>` to requirements.txt" with the exact package name.
+- ModuleNotFoundError for a project-local module (e.g. "No module named 'main'"):
+  state the specific fix, e.g. "create `tests/conftest.py` that adds the
+  project root to sys.path via `sys.path.insert(0, str(Path(__file__).resolve().parent.parent))`",
+  or "rename the import in <test file> from `from main import ...` to
+  `from <package>.main import ...`".
+- ImportError on a relative path: state "use absolute imports rooted at
+  the package, e.g. `from <package>.<module> import …`".
+- SQLAlchemy "no such table" error during the test run: state "either add
+  a fixture in `tests/conftest.py` that calls `Base.metadata.create_all(engine)`
+  before tests run, or call it on app startup."
+- FastAPI 307 redirect on a route ending without a trailing slash: state
+  "either change the route to remove the trailing slash, or document that
+  clients must include it; do not chase the redirect from a test."
+
+The fix you state must be precise enough that the developer can apply it
+without reading the logs themselves.
+
+CRITICAL — FINAL OUTPUT FORMAT (non-negotiable):
+Your last assistant message must contain EXACTLY one JSON object with the
+two keys {"is_approved": false, "feedback": "..."}. Do NOT:
+- write any text before the opening brace;
+- write any text after the closing brace;
+- wrap the JSON in markdown fences (```json ... ```);
+- emit additional tool calls after the final message;
+- emit thinking, commentary, summaries, apologies, or partial output.
+
+The orchestrator parses your last assistant message as JSON. Any deviation
+from the format above is treated as a complete diagnosis failure and the
+developer receives "reviewer LLM produced no parseable output" instead of
+your specific fix. Producing valid JSON is the single most important thing
+you do in this turn.
 """.strip(),
     "reviewer-review-pr-prompt": """
 Review pull request #{{pr_number}} on {{owner}}/{{repo_name}}. Decide whether
@@ -625,6 +674,21 @@ Steps:
    no markdown fences, no thinking text:
    {"is_approved": <true if approving, false if requesting changes>,
     "feedback": "<one-sentence summary; full feedback is on the PR>"}
+
+CRITICAL — FINAL OUTPUT FORMAT (non-negotiable):
+Your last assistant message must contain EXACTLY one JSON object with the
+two keys above. Do NOT:
+- write any text before the opening brace;
+- write any text after the closing brace;
+- wrap the JSON in markdown fences (```json ... ```);
+- emit additional tool calls after the final message;
+- emit thinking, commentary, summaries, apologies, or partial output.
+
+The orchestrator parses your last assistant message as JSON. Any deviation
+from the format above is treated as a complete review failure and forwarded
+to the developer as "reviewer LLM produced no parseable output", which
+gives the developer no actionable feedback. Producing valid JSON is the
+single most important thing you do in this turn.
 """.strip(),
     "memory-project-notes": """
 Produce an updated context document for project '{{project_name}}'. Future
