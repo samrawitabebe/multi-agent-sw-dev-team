@@ -1,4 +1,4 @@
-# multi-agent-sw-dev-team
+# Multi-Agent SDLC Orchestrator
 
 A multi-agent SDLC orchestrator. ProductOwner → Developer → Reviewer → QA →
 DevOps, with human-in-the-loop gates at risky steps and end-of-project memory
@@ -23,19 +23,55 @@ multi-agent-sw-dev-team/
 ## Quickstart
 
 ```bash
-# terminal 1
+# Backend
 cd backend && poetry install
-poetry run uvicorn api.app:app --reload --port 8000
 
-# terminal 2
+# Frontend (optional — CLI mode works without it)
 cd frontend && npm install
-npm run dev
 ```
 
-Open http://localhost:5173.
+## Running
 
-CLI mode (no UI) is also supported:
+### Operator UI (recommended)
+
+```bash
+# Terminal 1 — backend
+cd backend && poetry run uvicorn api.app:app --reload --port 8000
+
+# Terminal 2 — frontend
+cd frontend && npm run dev
+```
+
+Open http://localhost:5173. Enter a project goal, choose local or
+integrated mode, and launch.
+
+### CLI mode
 
 ```bash
 cd backend && poetry run python main.py
 ```
+
+## Evaluation
+
+To reproduce the local-mode reference suite:
+
+```bash
+cd backend
+OPENAI_MODEL_NAME=gpt-oss-120b CODER_MODEL=deepseek-v4-pro \
+    poetry run python scripts/eval.py --tasks t1 t2 t3 t4 t5 t6 --runs 3
+```
+
+Results are written to `runs/` as CSV. For integrated mode, set
+`GITHUB_TOKEN` and `GITHUB_OWNER` and pass `--mode integrated`.
+
+## Tests
+
+```bash
+cd backend && poetry run pytest tests/ -q
+```
+
+All 94 tests (86 unit + 8 integration) must pass.
+
+## License
+
+See `LICENSE`.
